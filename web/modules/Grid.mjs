@@ -71,6 +71,14 @@ export class Grid {
     }
   }
 
+  copyFrom(otherGrid) {
+    for (let y = 0; y < this.row_count; y++) {
+      for (let x = 0; x < this.column_count; x++) {
+        this.cells[y][x].color = otherGrid.cells[y][x].color;
+      }
+    }
+  }
+
   importFromImage(e, onComplete) {
     if (!e.target.files || !e.target.files.length) {
       return;

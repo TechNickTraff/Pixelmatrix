@@ -21,3 +21,5 @@ extern const uint8_t PMX_MAGIC[4];
 
 constexpr unsigned long DEBOUNCE_MS = 250;
 constexpr unsigned long READ_TIMEOUT_MS = 5000;
+constexpr unsigned long WIFI_RECONNECT_INTERVAL_MS = 15000;
+constexpr int MAX_GALLERY_SCAN_ENTRIES = 128;

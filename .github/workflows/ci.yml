@@ -35,14 +35,14 @@ jobs:
           path: |
             ~/.arduino15
             ~/Arduino/libraries
-          key: arduino-samd-sd-fastled-wifinina-v2
+          key: arduino-samd-sdfat-fastled-wifinina-v3
 
       - name: Install Arduino core and libraries
         if: steps.arduino-cache.outputs.cache-hit != 'true'
         run: |
           arduino-cli core update-index
           arduino-cli core install arduino:samd
-          arduino-cli lib install "SD" "FastLED" "WiFiNINA"
+          arduino-cli lib install "SdFat" "FastLED" "WiFiNINA"
 
       - name: Create dummy secrets.h
         run: cp secrets.h.example secrets.h

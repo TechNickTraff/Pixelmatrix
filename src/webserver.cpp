@@ -2,7 +2,7 @@
 #include "config.h"
 #include "display.h"
 #include "pmx.h"
-#include <SD.h>
+#include "storage.h"
 #include <WiFiClient.h>
 #include <WiFiNINA.h>
 #include <WiFiServer.h>
@@ -112,9 +112,9 @@ static void saveFile(const Request &request, WiFiClient &client) {
     displayReleaseActive();
   }
 
-  SD.remove(path.c_str());
-  File dataFile = SD.open(path.c_str(), FILE_WRITE);
-  if (!dataFile) {
+  sd.remove(path.c_str());
+  FsFile dataFile;
+  if (!dataFile.open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC)) {
     if (wasActive) {
       displayRecoverAfterRemoval();
     }
@@ -144,7 +144,7 @@ static void saveFile(const Request &request, WiFiClient &client) {
   dataFile.close();
 
   if (!readOk || !writeOk) {
-    SD.remove(path.c_str());
+    sd.remove(path.c_str());
     if (wasActive) {
       displayRecoverAfterRemoval();
     }
@@ -160,25 +160,36 @@ static void saveFile(const Request &request, WiFiClient &client) {
 }
 
 static void lsGallery(WiFiClient &client) {
-  File dir = SD.open(F("/gallery"));
-  if (!dir) {
+  FsFile dir;
+  if (!dir.open("/gallery", O_RDONLY) || !dir.isDir()) {
+    dir.close();
     sendError(500, client);
     return;
   }
 
   String json = "{\"files\":[";
   bool first = true;
+  uint8_t seenIds[32] = {0};
 
-  while (true) {
-    File entry = dir.openNextFile();
-    if (!entry) {
-      break;
-    }
-    const char *name = entry.name();
-    if (!entry.isDirectory() && name != nullptr) {
+  FsFile entry;
+  for (int scanned = 0; scanned < MAX_GALLERY_SCAN_ENTRIES && entry.openNext(&dir, O_RDONLY); scanned++) {
+    char name[64];
+    name[0] = '\0';
+    entry.getName(name, sizeof(name));
+    if (!entry.isDir() && !entry.isHidden() && name[0] != '\0') {
       String nameStr(name);
       int parsedId = 0;
       if (parsePositiveId(nameStr, parsedId)) {
+        if (parsedId <= 255) {
+          uint8_t byteIdx = (uint8_t)(parsedId >> 3);
+          uint8_t bitMask = (uint8_t)(1u << (parsedId & 7));
+          if (seenIds[byteIdx] & bitMask) {
+            Serial.println(F("Warning: duplicate entry detected in /gallery (check SD filesystem)"));
+            entry.close();
+            break;
+          }
+          seenIds[byteIdx] |= bitMask;
+        }
         if (!first) {
           json += ',';
         }
@@ -207,7 +218,7 @@ static void deleteFile(const String &idStr, WiFiClient &client) {
   String path = String("/gallery/");
   path.concat(id);
 
-  if (!SD.exists(path.c_str())) {
+  if (!sd.exists(path.c_str())) {
     sendError(404, client);
     return;
   }
@@ -217,7 +228,7 @@ static void deleteFile(const String &idStr, WiFiClient &client) {
     displayReleaseActive();
   }
 
-  if (!SD.remove(path.c_str())) {
+  if (!sd.remove(path.c_str())) {
     sendError(500, client);
     return;
   }
@@ -229,6 +240,69 @@ static void deleteFile(const String &idStr, WiFiClient &client) {
   printHeader(client, 200, F("OK"), "", 0, "no-store");
 }
 
+static void sendStatus(WiFiClient &client) {
+  String json = "{\"activeId\":";
+  json += displayHasActiveAnimation() ? displayActiveId() : 0;
+  json += ",\"brightness\":";
+  json += displayGetBrightness();
+  json += "}";
+  printHeader(client, 200, F("OK"), F("application/json"), (long)json.length(), "no-store");
+  client.print(json);
+}
+
+static void playAnimation(const String &idStr, WiFiClient &client) {
+  int id = 0;
+  if (!parsePositiveId(idStr, id)) {
+    sendError(400, client);
+    return;
+  }
+
+  String path = String("/gallery/");
+  path.concat(id);
+
+  if (!sd.exists(path.c_str())) {
+    sendError(404, client);
+    return;
+  }
+
+  if (!displayLoadById((uint16_t)id)) {
+    sendError(500, client);
+    return;
+  }
+
+  sendStatus(client);
+}
+
+static void setBrightness(const String &valStr, WiFiClient &client) {
+  uint8_t value = 0;
+  if (!parseByteValue(valStr, value)) {
+    sendError(400, client);
+    return;
+  }
+
+  displaySetBrightness(value);
+  sendStatus(client);
+}
+
+static bool extractQueryParam(const String &query, const String &key, String &outValue) {
+  int start = 0;
+  while (start < (int)query.length()) {
+    int amp = query.indexOf('&', start);
+    if (amp == -1) {
+      amp = query.length();
+    }
+    int eq = query.indexOf('=', start);
+    if (eq != -1 && eq < amp) {
+      if (query.substring(start, eq) == key) {
+        outValue = query.substring(eq + 1, amp);
+        return true;
+      }
+    }
+    start = amp + 1;
+  }
+  return false;
+}
+
 static void serveFile(const Request &request, WiFiClient &client) {
   if (request.path.length() == 0 || !request.path.startsWith("/") ||
       request.path.indexOf("..") != -1 || request.path.indexOf('\\') != -1) {
@@ -237,16 +311,18 @@ static void serveFile(const Request &request, WiFiClient &client) {
   }
 
   String filePath = request.path;
-  File dataFile = SD.open(filePath.c_str());
-  if (dataFile && dataFile.isDirectory()) {
-    filePath += filePath.endsWith("/") ? "index.htm" : "/index.htm";
-    dataFile.close();
-    dataFile = SD.open(filePath.c_str());
-  }
-
-  if (!dataFile) {
+  FsFile dataFile;
+  if (!dataFile.open(filePath.c_str(), O_RDONLY)) {
     sendError(404, client);
     return;
+  }
+  if (dataFile.isDir()) {
+    filePath += filePath.endsWith("/") ? "index.htm" : "/index.htm";
+    dataFile.close();
+    if (!dataFile.open(filePath.c_str(), O_RDONLY)) {
+      sendError(404, client);
+      return;
+    }
   }
 
   String dataType = "text/plain";
@@ -283,10 +359,10 @@ static void serveFile(const Request &request, WiFiClient &client) {
     cacheControl = "public, max-age=3600";
   }
 
-  printHeader(client, 200, F("OK"), dataType, (long)dataFile.size(), cacheControl);
+  printHeader(client, 200, F("OK"), dataType, (long)dataFile.fileSize(), cacheControl);
 
   uint8_t buf[512];
-  while (dataFile.available() && client.connected()) {
+  while (dataFile.available() > 0 && client.connected()) {
     int bytesRead = dataFile.read(buf, sizeof(buf));
     if (bytesRead <= 0) {
       break;
@@ -313,6 +389,23 @@ static void handleRequest(const Request &request, WiFiClient &client) {
     return;
   } else if (request.path == "/list") {
     lsGallery(client);
+    return;
+  } else if (request.path == "/status") {
+    sendStatus(client);
+    return;
+  } else if (request.path.startsWith("/play/")) {
+    playAnimation(request.path.substring(6), client);
+    return;
+  } else if (request.path.startsWith("/brightness/")) {
+    setBrightness(request.path.substring(12), client);
+    return;
+  } else if (request.path == "/brightness") {
+    String valStr;
+    if (!extractQueryParam(request.query, "value", valStr)) {
+      sendError(400, client);
+      return;
+    }
+    setBrightness(valStr, client);
     return;
   } else if (request.path.startsWith("/delete/")) {
     deleteFile(request.path.substring(8), client);

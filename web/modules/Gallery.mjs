@@ -3,6 +3,7 @@ import { decodePmx } from "./PmxCodec.mjs";
 
 export class Gallery {
   elements = [];
+  activeId = null;
 
   constructor(app) {
     this.app = app;
@@ -11,6 +12,14 @@ export class Gallery {
 
   registerNodes() {
     this.gallery = document.querySelector("#gallery");
+  }
+
+  setActiveId(id) {
+    this.activeId = Number(id) > 0 ? Number(id) : null;
+    const cards = this.gallery.querySelectorAll(".element");
+    cards.forEach((card) => {
+      card.classList.toggle("playing", this.activeId !== null && Number(card.dataset.id) === this.activeId);
+    });
   }
 
   async fetch() {
@@ -49,6 +58,25 @@ export class Gallery {
     }
   }
 
+  createPlayIcon() {
+    const svgNS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(svgNS, "svg");
+    svg.setAttribute("class", "play");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("fill", "currentColor");
+    svg.setAttribute("role", "button");
+    svg.setAttribute("aria-label", "Play on Matrix");
+    const title = document.createElementNS(svgNS, "title");
+    title.textContent = "Play on Matrix";
+    svg.appendChild(title);
+
+    const path = document.createElementNS(svgNS, "path");
+    path.setAttribute("d", "M6.5 4.75v14.5l12-7.25-12-7.25z");
+    svg.appendChild(path);
+
+    return svg;
+  }
+
   createDeleteIcon() {
     const svgNS = "http://www.w3.org/2000/svg";
     const svg = document.createElementNS(svgNS, "svg");
@@ -56,6 +84,11 @@ export class Gallery {
     svg.setAttribute("fill", "none");
     svg.setAttribute("stroke-width", "1.5");
     svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("role", "button");
+    svg.setAttribute("aria-label", "Delete");
+    const title = document.createElementNS(svgNS, "title");
+    title.textContent = "Delete";
+    svg.appendChild(title);
 
     const path = document.createElementNS(svgNS, "path");
     path.setAttribute("stroke", "currentColor");
@@ -76,6 +109,8 @@ export class Gallery {
 
       const card = document.createElement("div");
       card.className = "element";
+      card.dataset.id = String(element.id);
+      card.classList.toggle("playing", this.activeId !== null && Number(element.id) === this.activeId);
 
       const titleBar = document.createElement("div");
       titleBar.className = "title";
@@ -83,14 +118,26 @@ export class Gallery {
       const heading = document.createElement("h5");
       heading.textContent = element.name || "";
 
+      const actions = document.createElement("div");
+      actions.className = "actions";
+
+      const playBtn = this.createPlayIcon();
+      playBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this.play(element);
+      });
+
       const deleteBtn = this.createDeleteIcon();
       deleteBtn.addEventListener("click", (e) => {
         e.stopPropagation();
         this.delete(element);
       });
 
+      actions.appendChild(playBtn);
+      actions.appendChild(deleteBtn);
+
       titleBar.appendChild(heading);
-      titleBar.appendChild(deleteBtn);
+      titleBar.appendChild(actions);
 
       const preview = document.createElement("canvas");
       preview.className = "preview";
@@ -119,6 +166,27 @@ export class Gallery {
     this.app.import(element);
   }
 
+  async play(element) {
+    try {
+      const response = await fetch(this.app.settings.api_endpoint + "/play/" + element.id, {
+        method: "POST",
+      });
+      if (!response.ok) {
+        alert("Failed to start playback");
+        return;
+      }
+      try {
+        const status = await response.json();
+        this.app.applyStatus(status);
+      } catch {
+        this.setActiveId(element.id);
+      }
+    } catch (err) {
+      console.error("Play request failed:", err);
+      alert("Failed to start playback");
+    }
+  }
+
   async delete(element) {
     if (!confirm("Are you sure?")) {
       return;
@@ -136,6 +204,7 @@ export class Gallery {
         if (this.app.id === element.id) {
           this.app.id = undefined;
         }
+        await this.app.fetchStatus();
       } else {
         alert("Delete failed");
       }

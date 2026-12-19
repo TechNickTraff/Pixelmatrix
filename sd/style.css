@@ -21,6 +21,11 @@ body {
     border: #89b 20px solid;
     border-radius: 24px;
     touch-action: none;
+    transition: border-color 150ms ease;
+}
+
+#canvas.previewing {
+    border-color: #3197EE;
 }
 
 .container {
@@ -64,6 +69,11 @@ body {
     width: fit-content;
 }
 
+.preview-status {
+    color: #3197EE;
+    font-weight: bold;
+}
+
 h4 {
     margin: 10px;
 }
@@ -97,6 +107,57 @@ button {
     flex-grow: 0;
     font-weight: bold;
     cursor: pointer;
+}
+
+button:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+.matrix-bar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 12px;
+    margin-bottom: 10px;
+    background: white;
+    border: #89b 4px solid;
+    border-radius: 8px;
+}
+
+.matrix-bar label {
+    font-weight: bold;
+    white-space: nowrap;
+}
+
+.matrix-bar input[type="range"] {
+    flex-grow: 1;
+    cursor: pointer;
+    accent-color: #3197EE;
+}
+
+#brightness-value {
+    min-width: 3em;
+    text-align: right;
+    font-weight: bold;
+}
+
+.frame-actions {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 10px;
+}
+
+.frame-actions button {
+    flex-grow: 1;
+    margin-right: 0;
+    padding: 8px 12px;
+}
+
+#preview-toggle.active {
+    background-color: #3197EE;
+    border-color: #3197EE;
+    color: white;
 }
 
 .radio-group {
@@ -190,6 +251,11 @@ input[type="number"] {
     transition: all 250ms ease;
 }
 
+#gallery .element.playing {
+    border-color: #3197EE;
+    box-shadow: 0 0 0 2px #3197EE;
+}
+
 #gallery .element:hover {
     background-color: whitesmoke;
 }
@@ -203,6 +269,28 @@ input[type="number"] {
     display: flex;
     justify-content: space-between;
     align-items: center;
+    gap: 4px;
+}
+
+#gallery .actions {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+}
+
+.play {
+    width: 20px;
+    height: 20px;
+    color: #3197EE;
+    border-radius: 8px;
+    padding: 2px;
+    cursor: pointer;
+    transition: all 250ms ease;
+}
+
+.play:hover {
+    background-color: #3197EE;
+    color: white;
 }
 
 .delete {
