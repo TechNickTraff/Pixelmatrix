@@ -1,0 +1,111 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  firmware:
+    name: Firmware (Nano 33 IoT)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Ensure secrets.h is not committed
+        run: |
+          if [ -f secrets.h ]; then
+            echo "::error::secrets.h must not be committed to the repository."
+            exit 1
+          fi
+
+      - name: Setup Arduino CLI
+        uses: arduino/setup-arduino-cli@v2
+
+      - name: Cache Arduino cores and libraries
+        id: arduino-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.arduino15
+            ~/Arduino/libraries
+          key: arduino-samd-sd-fastled-wifinina-arduinojson-v1
+
+      - name: Install Arduino core and libraries
+        if: steps.arduino-cache.outputs.cache-hit != 'true'
+        run: |
+          arduino-cli core update-index
+          arduino-cli core install arduino:samd
+          arduino-cli lib install "SD" "FastLED" "WiFiNINA" "ArduinoJson"
+
+      - name: Create dummy secrets.h
+        run: cp secrets.h.example secrets.h
+
+      - name: Compile sketch
+        run: |
+          set -o pipefail
+          arduino-cli compile --fqbn arduino:samd:nano_33_iot --warnings default . | tee compile.log
+
+      - name: Report flash and RAM usage
+        if: always() && hashFiles('compile.log') != ''
+        run: |
+          echo "### Firmware Memory Usage (arduino:samd:nano_33_iot)" >> "$GITHUB_STEP_SUMMARY"
+          echo '```text' >> "$GITHUB_STEP_SUMMARY"
+          grep -E "(Sketch uses|Global variables)" compile.log >> "$GITHUB_STEP_SUMMARY" || cat compile.log >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+  web:
+    name: Web Build & SD Sync
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build web frontend
+        run: npm run build
+
+      - name: Check sd/ is up to date
+        run: |
+          if ! git diff --exit-code sd/; then
+            echo "::error::sd/ is out of sync with web/. Run 'npm run build' and commit the updated files in sd/."
+            exit 1
+          fi
+
+  gallery:
+    name: Gallery & Hygiene
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Check for .DS_Store files
+        run: |
+          ds_store_files="$(find . -name '.DS_Store' -not -path './.git/*')"
+          if [ -n "$ds_store_files" ]; then
+            echo "::error::Found .DS_Store file(s) in repository:"
+            echo "$ds_store_files"
+            exit 1
+          fi
+
+      - name: Validate gallery files
+        run: python3 check_gallery.py
