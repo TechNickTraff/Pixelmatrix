@@ -71,6 +71,13 @@
                 <h4>Special</h4>
                 <label for="image-load">Import</label>
                 <input type="file" id="image-load" name="image-load" accept="image/*" />
+                <h4>LaMetric Icons</h4>
+                <div class="lametric-controls">
+                    <input type="text" id="lametric-query" placeholder="Search LaMetric or ID (e.g. heart, 61)" />
+                    <button id="lametric-search" type="button">Browse / Search</button>
+                </div>
+                <p id="lametric-status" class="lametric-status"></p>
+                <div id="lametric-results"></div>
             </div>
         </div>
         <script type="module" src="./main.mjs"></script>

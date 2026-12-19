@@ -307,3 +307,93 @@ input[type="number"] {
     background-color: #D2042D;
     color: white;
 }
+
+.lametric-controls {
+    display: flex;
+    gap: 8px;
+    padding: 0 10px;
+    margin-bottom: 6px;
+}
+
+.lametric-controls input[type="text"] {
+    margin-right: 0;
+    padding: 6px 8px;
+    font-size: 0.95rem;
+    border-width: 3px;
+}
+
+.lametric-controls button {
+    margin-right: 0;
+    padding: 6px 10px;
+    border-width: 3px;
+    white-space: nowrap;
+}
+
+.lametric-status {
+    margin: 4px 10px 6px;
+    color: #568;
+    font-size: 0.85rem;
+    min-height: 1.1em;
+}
+
+#lametric-results {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 0 10px 8px;
+    max-height: 240px;
+    overflow-y: auto;
+}
+
+.lametric-item {
+    position: relative;
+    width: 72px;
+    padding: 5px;
+    border: 3px solid #89b;
+    border-radius: 8px;
+    background: white;
+    cursor: pointer;
+    text-align: center;
+    transition: border-color 150ms ease, background-color 150ms ease;
+}
+
+.lametric-item:hover {
+    border-color: #3197EE;
+    background-color: #f0f7ff;
+}
+
+.lametric-item img {
+    display: block;
+    width: 48px;
+    height: 48px;
+    margin: 0 auto 4px;
+    background: #000000;
+    border-radius: 4px;
+    image-rendering: pixelated;
+}
+
+.lametric-item .lametric-title {
+    display: block;
+    font-size: 0.7rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.lametric-item .badge {
+    position: absolute;
+    top: 3px;
+    right: 3px;
+    padding: 1px 4px;
+    border-radius: 4px;
+    background: #3197EE;
+    color: white;
+    font-size: 0.6rem;
+    font-weight: bold;
+}
+
+.lametric-direct-btn {
+    margin: 4px 0;
+    padding: 8px 12px;
+    font-size: 0.9rem;
+}
