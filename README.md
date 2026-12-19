@@ -2,7 +2,7 @@
 Code, PCB and 3D Printing files for the TechNickTräff Pixelmatrix.
 
 ## Project Structure
-- `Pixelmatrix.ino` & `src/` — Arduino firmware (`config.h`, `pmx.h/.cpp`, `display.h/.cpp`, `webserver.h/.cpp`)
+- `Pixelmatrix.ino` & `src/` — Arduino firmware (`config.h`, `pmx.h/.cpp`, `storage.h/.cpp`, `display.h/.cpp`, `webserver.h/.cpp`)
 - `web/` — Web editor source (HTML, CSS, ES modules, unit tests)
 - `sd/` — Ready-to-copy SD card contents (`index.htm`, `style.css`, minified `main.mjs`, `gallery/` in `PMX1` format)
 - `tools/` — Helper scripts (`check_gallery.py`, `png2pmx.py`, `json2pmx.py`) and sample frames (`tools/examples/`)
@@ -41,7 +41,7 @@ Below are some pointers to overcome common issues when using `arduino-cli`. Addi
 When managing the project through `arduino-cli`, the dependencies are not installed automatically. You have to install them manually:
 
 ```bash
-$> arduino-cli lib install SD FastLED WiFiNINA
+$> arduino-cli lib install SdFat FastLED WiFiNINA
 ```
 
 **Main sketch filename**

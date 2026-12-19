@@ -50,3 +50,21 @@ bool parsePositiveId(const String &raw, int &outId) {
   outId = val;
   return true;
 }
+
+bool parseByteValue(const String &raw, uint8_t &outVal) {
+  if (raw.length() == 0) {
+    return false;
+  }
+  for (unsigned int i = 0; i < raw.length(); i++) {
+    char c = raw.charAt(i);
+    if (c < '0' || c > '9') {
+      return false;
+    }
+  }
+  long val = raw.toInt();
+  if (val < 0 || val > 255) {
+    return false;
+  }
+  outVal = (uint8_t)val;
+  return true;
+}

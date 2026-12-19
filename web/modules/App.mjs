@@ -7,6 +7,12 @@ import { encodePmx } from "./PmxCodec.mjs";
 class App {
   instance = undefined;
   renderScheduled = false;
+  activeFrameIndex = 0;
+  isPreviewing = false;
+  previewTimer = null;
+  previewFrames = [];
+  previewIndex = 0;
+  brightnessTimer = null;
 
   settings = {
     row_count: 16,
@@ -18,7 +24,12 @@ class App {
 
   constructor() {
     this.registerNodes();
-    this.mouse = new MouseTracker(this.canvas, () => this.scheduleRender());
+    this.mouse = new MouseTracker(this.canvas, () => {
+      if (this.mouse.isDown && this.isPreviewing) {
+        this.stopPreview();
+      }
+      this.scheduleRender();
+    });
     this.gallery = new Gallery(this);
   }
 
@@ -39,6 +50,12 @@ class App {
     this.name_field = document.querySelector("#name");
     this.timing_field = document.querySelector("#timing");
     this.frame_selectors = document.querySelectorAll(".frame-selector");
+    this.brightness_slider = document.querySelector("#brightness");
+    this.brightness_value = document.querySelector("#brightness-value");
+    this.preview_button = document.querySelector("#preview-toggle");
+    this.duplicate_button = document.querySelector("#duplicate-frame");
+    this.editor_hint = document.querySelector("#editor-hint");
+    this.preview_status = document.querySelector("#preview-status");
 
     this.registerEventHandlers();
 
@@ -48,7 +65,10 @@ class App {
   registerEventHandlers() {
     this.image_loader.addEventListener(
       "change",
-      (e) => this.grid.importFromImage(e, () => this.scheduleRender()),
+      (e) => {
+        this.stopPreview();
+        this.grid.importFromImage(e, () => this.scheduleRender());
+      },
       false,
     );
     this.save_button.addEventListener("click", () => this.save());
@@ -56,6 +76,21 @@ class App {
     this.frame_selectors.forEach((el) =>
       el.addEventListener("click", () => this.setActiveFrame(Number(el.dataset.frame))),
     );
+    this.preview_button.addEventListener("click", () => this.togglePreview());
+    this.duplicate_button.addEventListener("click", () => this.duplicateCurrentFrame());
+    this.timing_field.addEventListener("change", () => {
+      if (this.isPreviewing) {
+        this.startPreview();
+      }
+    });
+    this.brightness_slider.addEventListener("input", () => this.handleBrightnessInput());
+    this.brightness_slider.addEventListener("change", () => {
+      if (this.brightnessTimer !== null) {
+        window.clearTimeout(this.brightnessTimer);
+        this.brightnessTimer = null;
+      }
+      this.sendBrightness(Number(this.brightness_slider.value));
+    });
   }
 
   configure(settings = {}) {
@@ -73,12 +108,140 @@ class App {
     for (let i = 0; i < this.frames.length; i++) {
       this.frames[i] = new Grid(this.settings.row_count, this.settings.column_count, this.settings.cell_size);
     }
+    this.activeFrameIndex = 0;
     this.grid = this.frames[0];
     this.swatch = new Swatch(this.settings.colors);
 
     this.canvas.width = this.settings.cell_size * this.settings.column_count;
     this.app.style.width = this.settings.cell_size * this.settings.column_count + 40 + "px";
     this.canvas.height = this.settings.cell_size * this.settings.row_count;
+    this.updateBrightnessLabel(Number(this.brightness_slider.value));
+    this.duplicate_button.disabled = false;
+  }
+
+  updateBrightnessLabel(value) {
+    if (value <= 0) {
+      this.brightness_value.textContent = "Off";
+    } else {
+      this.brightness_value.textContent = `${Math.round((value / 255) * 100)}%`;
+    }
+  }
+
+  handleBrightnessInput() {
+    const value = Number(this.brightness_slider.value);
+    this.updateBrightnessLabel(value);
+    if (this.brightnessTimer !== null) {
+      window.clearTimeout(this.brightnessTimer);
+    }
+    this.brightnessTimer = window.setTimeout(() => {
+      this.brightnessTimer = null;
+      this.sendBrightness(value);
+    }, 120);
+  }
+
+  async sendBrightness(value) {
+    try {
+      const response = await fetch(this.settings.api_endpoint + "/brightness/" + value, {
+        method: "POST",
+      });
+      if (!response.ok) {
+        return;
+      }
+      const status = await response.json();
+      this.applyStatus(status);
+    } catch (err) {
+      console.warn("Failed to update brightness:", err);
+    }
+  }
+
+  applyStatus(status) {
+    if (!status || typeof status !== "object") {
+      return;
+    }
+    if (typeof status.brightness === "number") {
+      this.brightness_slider.value = String(status.brightness);
+      this.updateBrightnessLabel(status.brightness);
+    }
+    if (typeof status.activeId === "number") {
+      this.gallery.setActiveId(status.activeId);
+    }
+  }
+
+  async fetchStatus() {
+    try {
+      const response = await fetch(this.settings.api_endpoint + "/status");
+      if (!response.ok) {
+        return;
+      }
+      const status = await response.json();
+      this.applyStatus(status);
+    } catch (err) {
+      console.warn("Failed to fetch matrix status:", err);
+    }
+  }
+
+  togglePreview() {
+    if (this.isPreviewing) {
+      this.stopPreview();
+    } else {
+      this.startPreview();
+    }
+  }
+
+  startPreview() {
+    this.stopPreview();
+    const filled = this.frames.filter((frame) => !frame.empty());
+    if (filled.length === 0) {
+      alert("Draw at least one frame to preview");
+      return;
+    }
+
+    const timing = Math.max(10, parseInt(this.timing_field.value, 10) || 100);
+    this.previewFrames = filled;
+    this.previewIndex = 0;
+    this.isPreviewing = true;
+    this.preview_button.textContent = "■ Stop Editor Preview";
+    this.preview_button.classList.add("active");
+    this.canvas.classList.add("previewing");
+    this.editor_hint.hidden = true;
+    this.preview_status.hidden = false;
+    this.scheduleRender();
+
+    if (filled.length > 1) {
+      this.previewTimer = window.setInterval(() => {
+        this.previewIndex = (this.previewIndex + 1) % this.previewFrames.length;
+        this.scheduleRender();
+      }, timing);
+    }
+  }
+
+  stopPreview() {
+    if (this.previewTimer !== null) {
+      window.clearInterval(this.previewTimer);
+      this.previewTimer = null;
+    }
+    if (!this.isPreviewing) {
+      return;
+    }
+    this.isPreviewing = false;
+    this.previewFrames = [];
+    this.previewIndex = 0;
+    this.preview_button.textContent = "▶ Play in Editor";
+    this.preview_button.classList.remove("active");
+    this.canvas.classList.remove("previewing");
+    this.editor_hint.hidden = false;
+    this.preview_status.hidden = true;
+    this.scheduleRender();
+  }
+
+  duplicateCurrentFrame() {
+    this.stopPreview();
+    const nextIndex = this.activeFrameIndex + 1;
+    if (nextIndex >= this.frames.length) {
+      return;
+    }
+    this.frames[nextIndex].copyFrom(this.frames[this.activeFrameIndex]);
+    this.setActiveFrame(nextIndex + 1);
   }
 
   async save() {
@@ -121,6 +284,7 @@ class App {
         return;
       }
       await this.gallery.fetch();
+      await this.fetchStatus();
     } catch (err) {
       console.error("Save request failed:", err);
       alert("Error during save");
@@ -140,6 +304,7 @@ class App {
   }
 
   clear() {
+    this.stopPreview();
     this.id = undefined;
     this.name_field.value = "";
     this.timing_field.value = 100;
@@ -151,10 +316,13 @@ class App {
   }
 
   setActiveFrame(id) {
-    this.grid = this.frames[id - 1];
+    this.stopPreview();
+    this.activeFrameIndex = id - 1;
+    this.grid = this.frames[this.activeFrameIndex];
     this.frame_selectors.forEach((el) => {
       el.checked = Number(el.dataset.frame) === id;
     });
+    this.duplicate_button.disabled = id >= this.frames.length;
     this.scheduleRender();
   }
 
@@ -171,12 +339,17 @@ class App {
 
   render() {
     this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    if (this.isPreviewing && this.previewFrames.length > 0) {
+      this.previewFrames[this.previewIndex].draw(this.ctx);
+      return;
+    }
     this.grid.update(this.mouse, this.ctx, this.swatch.color);
   }
 
   run() {
     this.scheduleRender();
     this.gallery.fetch();
+    this.fetchStatus();
   }
 
   import(save) {

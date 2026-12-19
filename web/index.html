@@ -10,8 +10,13 @@
         <div id="app">
             <div class="controls">
                 <input placeholder="Name" type="text" id="name" name="name">
-                <button id="clear">Clear</button>
-                <button id="save">Save</button>
+                <button id="clear" type="button">Clear</button>
+                <button id="save" type="button">Save</button>
+            </div>
+            <div class="matrix-bar">
+                <label for="brightness">Brightness</label>
+                <input id="brightness" type="range" min="0" max="255" value="255">
+                <span id="brightness-value">100%</span>
             </div>
             <div class="radio-group">
                 <div class="radio">
@@ -39,10 +44,15 @@
                     <span>ms</span>
                 </div>
             </div>
+            <div class="frame-actions">
+                <button id="preview-toggle" type="button" title="Play frames locally in the browser editor (does not send to the matrix)">&#9654; Play in Editor</button>
+                <button id="duplicate-frame" type="button" title="Copy current frame to the next frame">Duplicate &rarr; Next</button>
+            </div>
             <canvas id="canvas" width="512" height="512"></canvas>
             <div class="container">
                 <p class="info-text">
-                    Right click to change color. Cell(<span id="cell-index">0, 0</span>)
+                    <span id="editor-hint">Right click to change color. Cell(<span id="cell-index">0, 0</span>)</span>
+                    <span id="preview-status" class="preview-status" hidden>Playing in editor &mdash; click canvas to stop</span>
                 </p>
                 <div class="swatch-color eraser" index="0" title="Eraser">
                     <svg xmlns="http://www.w3.org/2000/svg" viewBox="-75 -75 600 600">
