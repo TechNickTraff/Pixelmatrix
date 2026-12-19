@@ -1,5 +1,4 @@
 #include <SD.h>
-#include <avr/pgmspace.h>
 #include <FastLED.h>
 #include <SPI.h>
 #include <WiFiNINA.h>
@@ -16,19 +15,16 @@
 #define LED_TYPE WS2815
 #define COLOR_ORDER GRB
 #define COLS 16
-#define WEB_DIR "/web"
-
-const int MAX_SELECTION = 12;
 
 CRGB leds[NUM_LEDS];
 
-long lastDebounceTime = 0;
-long debounce = 200; // 0.2s
+volatile bool buttonPressed = false;
+unsigned long lastDebounceTime = 0;
+const unsigned long DEBOUNCE_MS = 250;
 File gallery;
 
 char ssid[] = SSID;
 char pass[] = PASSWORD;
-int keyIndex = 0;
 
 int status = WL_IDLE_STATUS;
 WiFiServer server(80);
@@ -39,30 +35,49 @@ struct Request {
   String body;
 };
 
-//struct Animation {
-//  int id;
-//  int frame_amount;
-//  int timing;
-//  JsonDocument data;
-//};
 struct Animation {
-    int id;
-    int timing;
-    int frame_amount;
-    File file;  // Keep reference to the open file
-    int currentFrameIndex;
-    //unsigned long frameDataPosition;
-    CRGB frameBuffer[16 * 16];  // Store only one frame at a time
+  int id;
+  int timing;
+  int frame_amount;
+  File file;  // Keep reference to the open file
+  int currentFrameIndex;
+  CRGB frameBuffer[NUM_LEDS];  // Store only one frame at a time
 };
 
-
 Animation current_animation;
+
+File openNextGalleryFile() {
+  bool rewound = false;
+  while (true) {
+    File entry = gallery.openNextFile();
+    if (!entry) {
+      if (rewound) {
+        return File();
+      }
+      gallery.rewindDirectory();
+      rewound = true;
+      continue;
+    }
+
+    const char *name = entry.name();
+    if (entry.isDirectory() || name == nullptr || name[0] == '.') {
+      entry.close();
+      continue;
+    }
+
+    return entry;
+  }
+}
+
+void buttonToggled() {
+  buttonPressed = true;
+}
 
 void setup() {
   ////// LED STRIP
   delay(3000);  // power-up safety delay
-  Serial.begin(9600);
-  
+  Serial.begin(115200);
+
   #ifdef DEBUG_SERIAL
   while (!Serial);  // Wait for serial port to connect
   #endif
@@ -70,11 +85,12 @@ void setup() {
   FastLED.addLeds<LED_TYPE, DATA_PIN, COLOR_ORDER>(leds, NUM_LEDS);
   FastLED.setBrightness(BRIGHTNESS);
   FastLED.clear();
+  FastLED.show();
   ////// End LED STRIP
 
   ///// Action Button Interrupt
   pinMode(BUTTON_PIN, INPUT_PULLUP);
-  attachInterrupt(digitalPinToInterrupt(BUTTON_PIN), buttonToggled, RISING);
+  attachInterrupt(digitalPinToInterrupt(BUTTON_PIN), buttonToggled, FALLING);
   //// End Action Button
 
   ////// WIFI
@@ -101,199 +117,194 @@ void setup() {
   /////// END WIFI
 
   /////// SD
-  if(!SD.begin(SD_CS_PIN)){
+  if (!SD.begin(SD_CS_PIN)) {
     Serial.println(F("SD init failed!"));
     while (true)
       ;
   }
 
   gallery = SD.open("/gallery");
-  if(gallery) {
-    File selectedFile =  gallery.openNextFile();
-    if (! selectedFile) {
+  if (gallery) {
+    File selectedFile = openNextGalleryFile();
+    if (!selectedFile) {
       Serial.println(F("You have to at least have one animation in the /gallery directory"));
-      while(true)
+      while (true)
         ;
     }
     loadAnimation(selectedFile);
   } else {
     Serial.println(F("Please create the /gallery directory on the sd card"));
-    while(true)
+    while (true)
       ;
   }
   /////// END SD
 }
 
-//void drawBitmap(JsonDocument animation, int index) {
-//
-//  int row;
-//  int pixelIndex;
-//
-//  FastLED.clear();
-//
-//  for (int i = 0; i < NUM_LEDS; i += COLS) {  // i is the pixel index, incremented by the length of a row
-//    for (int j = 0; j < COLS; j++) {          // j is the column index, always traversed from 0 to COLS
-//      row = i / COLS;                               // row is the row index, ranging from 0 to 15
-//      pixelIndex = row % 2 == 0 ? j : COLS - j - 1; // pixelIndex is j translated depending on even/odd row
-//
-//      const char *p = animation["data"][index][i + pixelIndex].as<const char*>();
-//      leds[i + pixelIndex] = strtol(p+1, NULL, 16); // p+1 to skip char '#' at index 0, strtol with base 16 to convert hex to long
-//    }
-//  }
-//
-//  FastLED.show();
-//}
-
-void drawBitmap(CRGB *bitmap) {
-  int row;
-  int pixelIndex;
-
-  FastLED.clear();
-  for (int i = 0; i < NUM_LEDS; i += COLS) {  // i is the pixel index, incremented by the length of a row
-    for (int j = 0; j < COLS; j++) {          // j is the column index, always traversed from 0 to COLS
-      row = i / COLS;                               // row is the row index, ranging from 0 to 15
-      pixelIndex = row % 2 == 0 ? j : COLS - j - 1; // pixelIndex is j translated depending on even/odd row
-
-      leds[i + pixelIndex] = bitmap[i + pixelIndex];
+void drawBitmap(const CRGB *bitmap) {
+  for (int row = 0; row < NUM_LEDS / COLS; row++) {
+    int rowOffset = row * COLS;
+    for (int col = 0; col < COLS; col++) {
+      int ledCol = (row % 2 == 0) ? col : (COLS - col - 1);
+      leds[rowOffset + ledCol] = bitmap[rowOffset + col];
     }
   }
   FastLED.show();
 }
 
 void drawAnimation(Animation &animation) {
-    int frameIndex = (millis() / animation.timing) % animation.frame_amount;
+  if (animation.frame_amount <= 1 || !animation.file) {
+    return;
+  }
 
-    // Only reload the frame if it's different from the last one
-    if (frameIndex != animation.currentFrameIndex) {
-        animation.currentFrameIndex = frameIndex;
-        loadFrame(frameIndex);  // ✅ Load only the required frame
+  unsigned long timing = (animation.timing > 0) ? (unsigned long)animation.timing : 100UL;
+  int frameIndex = (int)((millis() / timing) % (unsigned long)animation.frame_amount);
+
+  // Only reload and redraw when the frame actually changes
+  if (frameIndex != animation.currentFrameIndex) {
+    animation.currentFrameIndex = frameIndex;
+    if (loadFrame(frameIndex)) {
+      drawBitmap(animation.frameBuffer);
     }
-
-    drawBitmap(animation.frameBuffer);
-}
-void loadFrame(int frameIndex) {
-    if (!current_animation.file) {
-        Serial.println("No file to load frame from!");
-        return;
-    }
-
-    Serial.print("Loading frame at index ");
-    Serial.println(frameIndex);
-
-    // ✅ Create a filter to extract only the required frame
-    StaticJsonDocument<128> filter;
-    filter["data"] = true;  // Load only the "data" field, NOT the whole JSON
-
-    // ✅ Reset file before loading JSON
-    current_animation.file.seek(0);
-
-    // ✅ Use a large enough buffer to store frame data
-    StaticJsonDocument<4096> frameDoc;
-
-    // ✅ Parse JSON using filter (isolates `data` field)
-    DeserializationError error = deserializeJson(frameDoc, current_animation.file, DeserializationOption::Filter(filter));
-
-    if (error) {
-        Serial.print("deserializeJson() failed: ");
-        Serial.println(error.c_str());
-        return;
-    }
-
-    // ✅ Get the `data` array (all frames)
-    JsonArray frames = frameDoc["data"].as<JsonArray>();
-
-    if (frames.isNull()) {
-        Serial.println("Frame data is null!");
-        return;
-    }
-
-    // ✅ Get the requested frame
-    if (frameIndex >= frames.size()) {
-        Serial.println("Requested frame index is out of range!");
-        return;
-    }
-
-    JsonArray frame = frames[frameIndex].as<JsonArray>();
-
-    if (frame.isNull()) {
-        Serial.println("Frame is null!");
-        return;
-    }
-
-    if (frame.size() != 16 * 16) {
-        Serial.println("Frame has wrong dimensions: ");
-        Serial.println(frame.size());
-        return;
-    }
-
-    // ✅ Copy frame data into `frameBuffer`
-    for (size_t i = 0; i < 16 * 16; i++) {
-        const char* color = frame[i].as<const char*>();
-        current_animation.frameBuffer[i] = strtol(color + 1, NULL, 16);  // Convert "#RRGGBB" to CRGB
-    }
-
-    Serial.print("Successfully loaded frame ");
-    Serial.println(frameIndex);
-}
-
-
-
-
-void buttonToggled() {
-  if (millis() - lastDebounceTime > debounce) {
-    lastDebounceTime = millis();
-    File selectedFile =  gallery.openNextFile();
-    if (! selectedFile) {
-      gallery.rewindDirectory();
-      selectedFile = gallery.openNextFile();
-    }
-    Serial.print(F("Selected file: "));
-    Serial.println(selectedFile.name());
-
-    loadAnimation(selectedFile);
   }
 }
-void loadAnimation(File file) {
 
+bool loadFrame(int frameIndex) {
+  if (!current_animation.file) {
+    Serial.println(F("No file to load frame from!"));
+    return false;
+  }
+
+  Serial.print(F("Loading frame at index "));
+  Serial.println(frameIndex);
+
+  JsonDocument filter;
+  filter["data"] = true;
+
+  current_animation.file.seek(0);
+
+  JsonDocument frameDoc;
+  DeserializationError error = deserializeJson(frameDoc, current_animation.file, DeserializationOption::Filter(filter));
+
+  if (error) {
+    Serial.print(F("deserializeJson() failed: "));
+    Serial.println(error.c_str());
+    return false;
+  }
+
+  JsonArray frames = frameDoc["data"].as<JsonArray>();
+  if (frames.isNull()) {
+    Serial.println(F("Frame data is null!"));
+    return false;
+  }
+
+  if (frameIndex < 0 || (size_t)frameIndex >= frames.size()) {
+    Serial.println(F("Requested frame index is out of range!"));
+    return false;
+  }
+
+  JsonArray frame = frames[frameIndex].as<JsonArray>();
+  if (frame.isNull()) {
+    Serial.println(F("Frame is null!"));
+    return false;
+  }
+
+  if (frame.size() != NUM_LEDS) {
+    Serial.print(F("Frame has wrong dimensions: "));
+    Serial.println(frame.size());
+    return false;
+  }
+
+  for (size_t i = 0; i < NUM_LEDS; i++) {
+    const char *color = frame[i].as<const char*>();
+    if (color != nullptr && color[0] == '#') {
+      current_animation.frameBuffer[i] = CRGB((uint32_t)strtol(color + 1, NULL, 16));
+    } else {
+      current_animation.frameBuffer[i] = CRGB::Black;
+    }
+  }
+
+  Serial.print(F("Successfully loaded frame "));
+  Serial.println(frameIndex);
+  return true;
+}
+
+void selectNextAnimation() {
+  File selectedFile = openNextGalleryFile();
+  if (!selectedFile) {
+    Serial.println(F("No valid animation found in /gallery"));
+    return;
+  }
+  Serial.print(F("Selected file: "));
+  Serial.println(selectedFile.name());
+
+  loadAnimation(selectedFile);
+}
+
+void loadAnimation(File file) {
   if (current_animation.file) {
     current_animation.file.close();
   }
-  //Animation animation;
+  current_animation.id = 0;
+  current_animation.timing = 0;
+  current_animation.frame_amount = 0;
+  current_animation.currentFrameIndex = -1;
 
-  StaticJsonDocument<128> filter;
+  JsonDocument filter;
   filter["id"] = true;
   filter["timing"] = true;
   filter["frame_amount"] = true;
 
-  StaticJsonDocument<1024> metadata;
+  JsonDocument metadata;
   Serial.println(F("Deserializing metadata"));
+  file.seek(0);
   DeserializationError error = deserializeJson(metadata, file, DeserializationOption::Filter(filter));
 
   if (error) {
-    Serial.print("deserializeJson() failed: ");
+    Serial.print(F("deserializeJson() failed: "));
     Serial.println(error.c_str());
+    file.close();
     return;
   }
-  Serial.println(F("Animation File deserialized, baking animation"));
 
-  current_animation.id = metadata["id"];
-  current_animation.timing = metadata["timing"];
-  current_animation.frame_amount = metadata["frame_amount"];
+  int frameAmount = metadata["frame_amount"] | 0;
+  if (frameAmount <= 0) {
+    Serial.println(F("Invalid frame_amount in animation metadata"));
+    file.close();
+    return;
+  }
+
+  int timing = metadata["timing"] | 100;
+  if (timing <= 0) {
+    timing = 100;
+  }
+
+  current_animation.id = metadata["id"] | 0;
+  current_animation.timing = timing;
+  current_animation.frame_amount = frameAmount;
   current_animation.file = file;  // Keep reference to the open file for dynamic frame loading
 
-  Serial.print("Loaded metadata for animation with ");
+  Serial.print(F("Loaded metadata for animation with "));
   Serial.print(current_animation.frame_amount);
-  Serial.println(" frames.");
+  Serial.println(F(" frames."));
 
-  current_animation.currentFrameIndex = 0;
-  Serial.println("Loading frame:");
-  loadFrame(0);
+  if (loadFrame(0)) {
+    current_animation.currentFrameIndex = 0;
+    drawBitmap(current_animation.frameBuffer);
+  }
 
-  Serial.println("Finished creatring animation");
-  return;
+  Serial.println(F("Finished creating animation"));
 }
 
 void loop() {
+  if (buttonPressed) {
+    buttonPressed = false;
+    unsigned long now = millis();
+    if (now - lastDebounceTime >= DEBOUNCE_MS) {
+      lastDebounceTime = now;
+      selectNextAnimation();
+    }
+  }
+
   drawAnimation(current_animation);
 
   WiFiClient client = server.available();
@@ -309,12 +320,11 @@ void loop() {
   }
 }
 
-void sendError(int errorCode, WiFiClient client) {
-  client.print("HTTP/1.1 ");
-  client.println(errorCode);
+void sendError(int errorCode, WiFiClient &client) {
+  printHeader(client, errorCode, F("Error"), "");
 }
 
-void saveFile(Request request, WiFiClient client) {
+void saveFile(Request request, WiFiClient &client) {
   JsonDocument filter;
   filter["id"] = true;
   JsonDocument doc;
@@ -322,67 +332,95 @@ void saveFile(Request request, WiFiClient client) {
   DeserializationError error = deserializeJson(doc, request.body, DeserializationOption::Filter(filter));
 
   if (error) {
-    Serial.print("deserializeJson() failed: ");
+    Serial.print(F("deserializeJson() failed: "));
     Serial.println(error.c_str());
     sendError(400, client);
     return;
   }
 
-  int id = doc["id"];
+  int id = doc["id"] | 0;
+  if (id <= 0) {
+    sendError(400, client);
+    return;
+  }
+
   String path = String("/gallery/");
   path.concat(id);
+
+  bool wasActive = (current_animation.file && current_animation.id == id);
+  if (wasActive) {
+    current_animation.file.close();
+  }
+
   SD.remove(path.c_str());
   File dataFile = SD.open(path.c_str(), FILE_WRITE);
-  if(dataFile) {
+  bool saved = false;
+  if (dataFile) {
     dataFile.println(request.body);
-
+    dataFile.close();
+    saved = true;
     printHeader(client, 200, F("OK"), "");
   } else {
     sendError(500, client);
   }
-  dataFile.close();
+
+  if (wasActive && saved) {
+    File updated = SD.open(path.c_str());
+    if (updated) {
+      loadAnimation(updated);
+    }
+  }
 }
 
-void printHeader(WiFiClient client, int code, String status, String type) {
+void printHeader(WiFiClient &client, int code, String status, String type) {
   client.print(F("HTTP/1.1 "));
   client.print(code);
   client.println(" " + status);
   client.println(F("Access-Control-Allow-Origin: *"));
-  if(type.length() > 0) {
+  if (type.length() > 0) {
     client.print(F("Content-type: "));
     client.println(type);
   }
   client.println();
 }
 
-void lsGallery(Request request, WiFiClient client) {
+void lsGallery(Request request, WiFiClient &client) {
   File dir = SD.open(F("/gallery"));
+  if (!dir) {
+    sendError(500, client);
+    return;
+  }
+
   JsonDocument doc;
+  JsonArray files = doc["files"].to<JsonArray>();
 
-  printHeader(client, 200, F("OK"), F("application/json"));
-
-  JsonArray files = doc["files"].add<JsonArray>();
-
-  while(true) {
-    File entry =  dir.openNextFile();
-    if (! entry) {
+  while (true) {
+    File entry = dir.openNextFile();
+    if (!entry) {
       break;
     }
-    files.add(String(entry.name()));
+    const char *name = entry.name();
+    if (!entry.isDirectory() && name != nullptr && name[0] != '.') {
+      files.add(String(name));
+    }
+    entry.close();
   }
+  dir.close();
+
+  printHeader(client, 200, F("OK"), F("application/json"));
   doc.shrinkToFit();
   String json;
   serializeJson(doc, json);
   client.println(json);
 }
 
-void deleteFile(Request request, WiFiClient client) {
+void deleteFile(Request request, WiFiClient &client) {
   String path = "/gallery/";
   path.concat(request.body);
   SD.remove(path);
 }
 
-void serveFile(Request request, WiFiClient client) {
+void serveFile(Request request, WiFiClient &client) {
   String dataType = "text/plain";
   if (request.path.endsWith(".htm") || request.path.endsWith(".html")) {
     dataType = "text/html";
@@ -399,7 +437,7 @@ void serveFile(Request request, WiFiClient client) {
   }
 
   File dataFile = SD.open(request.path.c_str());
-  if (dataFile.isDirectory()) {
+  if (dataFile && dataFile.isDirectory()) {
     request.path += "/index.htm";
     dataType = "text/html";
     dataFile.close();
@@ -408,11 +446,10 @@ void serveFile(Request request, WiFiClient client) {
 
   if (!dataFile) {
     sendError(404, client);
-    dataFile.close();
     return;
   }
 
-  if (request.query.indexOf("download") > 0) {
+  if (request.query.indexOf("download") >= 0) {
     dataType = "application/octet-stream";
   }
 
@@ -425,7 +462,7 @@ void serveFile(Request request, WiFiClient client) {
   dataFile.close();
 }
 
-void handleRequest(Request request, WiFiClient client) {
+void handleRequest(Request request, WiFiClient &client) {
   if (request.path == "/save") {
     saveFile(request, client);
     return;
@@ -439,7 +476,7 @@ void handleRequest(Request request, WiFiClient client) {
   serveFile(request, client);
 }
 
-Request parseRequest(WiFiClient client) {
+Request parseRequest(WiFiClient &client) {
   Request request;
   String req = client.readStringUntil('\r');
   client.readStringUntil('\n');
@@ -447,8 +484,7 @@ Request parseRequest(WiFiClient client) {
   // Parse Path
   int addr_start = req.indexOf(' ');
   int addr_end = req.indexOf(' ', addr_start + 1);
-  if (addr_start == -1 || addr_end == -1)
-  {
+  if (addr_start == -1 || addr_end == -1) {
     return request;
   }
 
@@ -456,35 +492,42 @@ Request parseRequest(WiFiClient client) {
   String query = "";
   int hasQuery = url.indexOf('?');
 
-  if (hasQuery != -1)
-  {
+  if (hasQuery != -1) {
     query = url.substring(hasQuery + 1);
     url = url.substring(0, hasQuery);
   }
 
-  size_t content_length = get_content_length(client);
+  int raw_length = get_content_length(client);
+  size_t content_length = (raw_length > 0) ? (size_t)raw_length : 0;
   Serial.print(F("Detected Content-Length: "));
   Serial.println(content_length);
 
   String bodyBuf;
-  while (bodyBuf.length() < content_length)
-  {
-    int tries = 100000; // 100s
-    size_t avail;
+  if (content_length > 0 && content_length <= 8192) {
+    bodyBuf.reserve(content_length);
+  }
 
-    while (!(avail = client.available()) && tries--) {
-      Serial.println(F("No data available, waiting 1ms"));
-      delay(1);
-    }
+  const unsigned long READ_TIMEOUT_MS = 5000;
+  unsigned long lastDataTime = millis();
+  while (bodyBuf.length() < content_length) {
+    size_t avail = client.available();
     if (!avail) {
-      Serial.println(F("Timeout reached"));
-      break;
+      if (!client.connected()) {
+        Serial.println(F("Client disconnected while reading body"));
+        break;
+      }
+      if (millis() - lastDataTime >= READ_TIMEOUT_MS) {
+        Serial.println(F("Timeout reached while reading body"));
+        break;
+      }
+      delay(1);
+      continue;
     }
 
+    lastDataTime = millis();
     if (bodyBuf.length() + avail > content_length) {
       avail = content_length - bodyBuf.length();
     }
-
 
     while (avail--) {
       bodyBuf += (char)client.read();
@@ -498,20 +541,19 @@ Request parseRequest(WiFiClient client) {
   return request;
 }
 
-int get_content_length(WiFiClient client) {
+int get_content_length(WiFiClient &client) {
   int content_length = 0;
-  while (1)
-  {
+  while (client.connected()) {
     String req = client.readStringUntil('\r');
     client.readStringUntil('\n');
 
     if (req == "")
-      break;//no more headers
+      break; // no more headers
 
     int headerDiv = req.indexOf(':');
 
     if (headerDiv == -1)
-      break;//no valid header
+      break; // no valid header
 
     String headerName = req.substring(0, headerDiv);
     String headerValue = req.substring(headerDiv + 1);
