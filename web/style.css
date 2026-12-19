@@ -17,8 +17,10 @@ body {
 }
 
 #canvas {
+    display: block;
     border: #89b 20px solid;
     border-radius: 24px;
+    touch-action: none;
 }
 
 .container {
@@ -46,6 +48,10 @@ body {
     margin: var(--spacing) var(--spacing);
     float: left;
     cursor: pointer;
+}
+
+.swatch-color.active {
+    box-shadow: 0 0 0 4px #3197EE;
 }
 
 .eraser {
@@ -88,9 +94,9 @@ button {
     background: white;
     border-radius: 8px;
     border: #89b 4px solid;
-    border-radius: 8px;
     flex-grow: 0;
     font-weight: bold;
+    cursor: pointer;
 }
 
 .radio-group {
@@ -112,7 +118,7 @@ button {
     justify-content: space-around;
 }
 
-.radio:last-child() {
+.radio:last-child {
     margin-right: 0;
 }
 
@@ -166,7 +172,7 @@ input[type="number"] {
 
 .controls {
     display: flex;
-    justify-content: strech;
+    justify-content: stretch;
     margin-bottom: 10px;
 }
 
@@ -180,6 +186,7 @@ input[type="number"] {
     margin: 5px;
     border: 4px solid #89b;
     border-radius: 8px;
+    cursor: pointer;
     transition: all 250ms ease;
 }
 
@@ -204,6 +211,7 @@ input[type="number"] {
     color: #D2042D;
     border-radius: 8px;
     padding: 2px;
+    cursor: pointer;
     transition: all 250ms ease;
 }
 
