@@ -35,14 +35,14 @@ jobs:
           path: |
             ~/.arduino15
             ~/Arduino/libraries
-          key: arduino-samd-sd-fastled-wifinina-arduinojson-v1
+          key: arduino-samd-sd-fastled-wifinina-v2
 
       - name: Install Arduino core and libraries
         if: steps.arduino-cache.outputs.cache-hit != 'true'
         run: |
           arduino-cli core update-index
           arduino-cli core install arduino:samd
-          arduino-cli lib install "SD" "FastLED" "WiFiNINA" "ArduinoJson"
+          arduino-cli lib install "SD" "FastLED" "WiFiNINA"
 
       - name: Create dummy secrets.h
         run: cp secrets.h.example secrets.h
@@ -110,5 +110,7 @@ jobs:
             exit 1
           fi
 
-      - name: Validate gallery files
-        run: python3 check_gallery.py
+      - name: Validate gallery files and Python tools
+        run: |
+          python3 tools/check_gallery.py
+          python3 -m py_compile tools/check_gallery.py tools/json2pmx.py tools/png2pmx.py

@@ -1,11 +1,18 @@
 # Pixelmatrix
 Code, PCB and 3D Printing files for the TechNickTräff Pixelmatrix.
 
+## Project Structure
+- `Pixelmatrix.ino` & `src/` — Arduino firmware (`config.h`, `pmx.h/.cpp`, `display.h/.cpp`, `webserver.h/.cpp`)
+- `web/` — Web editor source (HTML, CSS, ES modules, unit tests)
+- `sd/` — Ready-to-copy SD card contents (`index.htm`, `style.css`, minified `main.mjs`, `gallery/` in `PMX1` format)
+- `tools/` — Helper scripts (`check_gallery.py`, `png2pmx.py`, `json2pmx.py`) and sample frames (`tools/examples/`)
+- `resources/` — KiCad PCB, Gerber, Fusion 360, and 3D print files
+
 ## TODOs
-- Make Animations work (code is there but memory limits kicks)
-- Make it possible to save files bigger than 4000bytes via the web interface (memory limits again)
-- The whole Arduino codebase is a mess ;)
-- Delete is not yet implemented on the arduino
+- ~~Make Animations work~~ (done via `PMX1` binary format & direct-to-`leds[]` loading)
+- ~~Make it possible to save files bigger than 4000 bytes via the web interface~~ (done via streaming `POST /save`)
+- ~~Modularize the Arduino codebase~~ (done in `src/`)
+- ~~Delete is not yet implemented on the Arduino~~ (done via `/delete/<id>` and `DELETE /gallery/<id>`)
 - Maybe a better debounce implementation for the action button?
 
 ## Installation
@@ -34,7 +41,7 @@ Below are some pointers to overcome common issues when using `arduino-cli`. Addi
 When managing the project through `arduino-cli`, the dependencies are not installed automatically. You have to install them manually:
 
 ```bash
-$> arduino-cli lib install SD FastLED WiFiNINA ArduinoJson
+$> arduino-cli lib install SD FastLED WiFiNINA
 ```
 
 **Main sketch filename**
