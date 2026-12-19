@@ -1,12 +1,10 @@
-import { babel } from '@rollup/plugin-babel';
+import terser from '@rollup/plugin-terser';
 
-const config = {
+export default {
   input: 'web/main.mjs',
   output: {
     file: 'sd/main.mjs',
-    format: 'iife'
+    format: 'iife',
   },
-  plugins: [babel({ babelHelpers: 'bundled' })]
+  plugins: [terser()],
 };
-
-export default config;

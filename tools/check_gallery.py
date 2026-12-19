@@ -4,7 +4,7 @@ import os
 import struct
 import sys
 
-DATA_DIR = "sd/gallery"
+DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "sd", "gallery")
 MAGIC = b"PMX1"
 HEADER_FORMAT = "<4sHHBBBB36s"
 HEADER_SIZE = struct.calcsize(HEADER_FORMAT)
