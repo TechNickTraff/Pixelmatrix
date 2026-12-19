@@ -2,6 +2,7 @@ import { Grid } from "./Grid.mjs";
 import { Swatch } from "./Swatch.mjs";
 import { MouseTracker } from "./MTra.mjs";
 import { Gallery } from "./Gallery.mjs";
+import { encodePmx } from "./PmxCodec.mjs";
 
 class App {
   instance = undefined;
@@ -98,24 +99,21 @@ class App {
       return;
     }
 
-    const body = JSON.stringify(dump);
-    if (body.length > 4000) {
-      alert("File too big for arduino webserver, please upload it directly");
-      const blob = new Blob([body], { type: "text/plain" });
-      const fileURL = URL.createObjectURL(blob);
-      const downloadLink = document.createElement("a");
-      downloadLink.href = fileURL;
-      downloadLink.download = dump.id;
-      document.body.appendChild(downloadLink);
-      downloadLink.click();
-      URL.revokeObjectURL(fileURL);
-      downloadLink.remove();
+    let body;
+    try {
+      body = encodePmx(dump, this.settings.column_count, this.settings.row_count);
+    } catch (err) {
+      console.error("Failed to encode PMX payload:", err);
+      alert("Error during save");
       return;
     }
 
     try {
       const response = await fetch(this.settings.api_endpoint + "/save", {
         method: "POST",
+        headers: {
+          "Content-Type": "application/octet-stream",
+        },
         body,
       });
       if (!response.ok) {
