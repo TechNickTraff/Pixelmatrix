@@ -1,6 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isGif, decodeGif, rgbaToMatrixFrame } from "./GifDecoder.mjs";
+import {
+  isGif,
+  decodeGif,
+  rgbaToMatrixFrame,
+  estimateGifTiming,
+  sampleFrames,
+} from "./GifDecoder.mjs";
 
 function makeTwoFrameTestGif() {
   // 2x2 GIF89a, Global Color Table:
@@ -106,4 +112,83 @@ test("rgbaToMatrixFrame upscales 8x8 to 16x16 with crisp nearest-neighbor blocks
       assert.equal(matrix[(y * 2 + 1) * 16 + (x * 2 + 1)], expected);
     }
   }
+});
+
+test("decodeGif ignores stray 0x00 padding bytes before trailer", () => {
+  const original = makeTwoFrameTestGif();
+  const padded = new Uint8Array(original.length + 2);
+  padded.set(original.subarray(0, original.length - 1), 0);
+  padded[original.length - 1] = 0x00;
+  padded[original.length] = 0x00;
+  padded[original.length + 1] = 0x3b;
+
+  const decoded = decodeGif(padded);
+  assert.equal(decoded.frames.length, 2);
+  assert.equal(decoded.frames[0].delayMs, 150);
+  assert.equal(decoded.frames[1].delayMs, 200);
+});
+
+test("rgbaToMatrixFrame cover mode fills matrix without letterbox bars", () => {
+  // 4x2 image filled with bright red
+  const rgba = new Uint8ClampedArray(4 * 2 * 4);
+  for (let i = 0; i < 4 * 2; i++) {
+    rgba[i * 4] = 255;
+    rgba[i * 4 + 1] = 0;
+    rgba[i * 4 + 2] = 0;
+    rgba[i * 4 + 3] = 255;
+  }
+
+  const contain = rgbaToMatrixFrame(rgba, 4, 2, 16, 16, { fit: "contain" });
+  const cover = rgbaToMatrixFrame(rgba, 4, 2, 16, 16, { fit: "cover" });
+
+  // Top row is black letterbox in contain, filled in cover
+  assert.equal(contain[0], "#000000");
+  assert.equal(cover[0], "#ff0000");
+  assert.equal(cover[15 * 16 + 15], "#ff0000");
+});
+
+test("rgbaToMatrixFrame respects sampling nearest vs smooth on 32x32 stripes", () => {
+  const w = 32;
+  const h = 32;
+  const rgba = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const idx = (y * w + x) * 4;
+      const isWhite = x % 2 === 0;
+      rgba[idx] = isWhite ? 255 : 0;
+      rgba[idx + 1] = isWhite ? 255 : 0;
+      rgba[idx + 2] = isWhite ? 255 : 0;
+      rgba[idx + 3] = 255;
+    }
+  }
+
+  const nearest = rgbaToMatrixFrame(rgba, w, h, 16, 16, { sampling: "nearest" });
+  const smooth = rgbaToMatrixFrame(rgba, w, h, 16, 16, { sampling: "smooth" });
+
+  // Box average of alternating 0 and 255 gives mid-gray (#808080)
+  assert.equal(smooth[0], "#808080");
+  // Nearest picks one concrete stripe pixel, never mid-gray
+  assert.ok(nearest[0] === "#000000" || nearest[0] === "#ffffff");
+});
+
+test("estimateGifTiming averages positive delays and clamps to valid range", () => {
+  assert.equal(estimateGifTiming([{ delayMs: 120 }, { delayMs: 120 }]), 120);
+  assert.equal(estimateGifTiming([{ delayMs: 100 }, { delayMs: 200 }]), 150);
+  assert.equal(estimateGifTiming([{ delayMs: 0 }, { delayMs: -5 }]), 100);
+  assert.equal(estimateGifTiming([{ delayMs: 2 }]), 10);
+  assert.equal(estimateGifTiming([{ delayMs: 50000 }]), 20000);
+  assert.equal(estimateGifTiming([]), 100);
+});
+
+test("sampleFrames keeps arrays within limit and evenly subsamples larger ones", () => {
+  const small = [1, 2, 3, 4];
+  const kept = sampleFrames(small, 10);
+  assert.deepEqual(kept.frames, [1, 2, 3, 4]);
+  assert.equal(kept.scale, 1);
+
+  const large = Array.from({ length: 10 }, (_, i) => i);
+  const sub = sampleFrames(large, 4);
+  assert.equal(sub.frames.length, 4);
+  assert.deepEqual(sub.frames, [0, 2, 5, 7]);
+  assert.equal(sub.scale, 2.5);
 });

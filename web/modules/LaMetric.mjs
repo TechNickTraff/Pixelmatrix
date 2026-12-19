@@ -1,4 +1,10 @@
-import { isGif, decodeGif, rgbaToMatrixFrame } from "./GifDecoder.mjs";
+import {
+  isGif,
+  decodeGif,
+  rgbaToMatrixFrame,
+  estimateGifTiming,
+  sampleFrames,
+} from "./GifDecoder.mjs";
 
 const LAMETRIC_CATALOG_URL =
   "https://developer.lametric.com/api/v2/icons?page=1&page_size=2000&fields=id,title,type,url";
@@ -259,23 +265,33 @@ export class LaMetricImporter {
 
     if (isGif(bytes)) {
       const decoded = decodeGif(bytes);
-      const frames = decoded.frames.map((frame) =>
+      const sampled = sampleFrames(decoded.frames, 255);
+      const frames = sampled.frames.map((frame) =>
         rgbaToMatrixFrame(frame.rgba, frame.width, frame.height, cols, rows),
       );
-      const rawDelay = decoded.frames[0].delayMs || 100;
-      const timing = Math.min(20000, Math.max(10, rawDelay));
-      const outcome = await this.app.importDecodedAnimation({ name, timing, frames });
-      if (outcome === "saved") {
-        this.setStatus(`Saved "${name}" (${frames.length} frames, ${timing} ms) directly to matrix!`);
-      } else {
-        this.setStatus(`Loaded "${name}" (${Math.min(frames.length, this.app.frames.length)} frame(s)) into editor.`);
-      }
+      const timing = Math.min(
+        20000,
+        Math.max(10, Math.round(estimateGifTiming(decoded.frames) * sampled.scale)),
+      );
+      const result = await this.app.importDecodedAnimation({
+        name,
+        timing,
+        frames,
+        mode: "replace",
+      });
+      const sampledNote =
+        decoded.frames.length > sampled.frames.length
+          ? ` (sampled from ${decoded.frames.length})`
+          : "";
+      this.setStatus(
+        `Loaded "${name}" (${result.imported} frame(s)${sampledNote}, ${result.timing} ms) into editor.`,
+      );
       return;
     }
 
     const contentType = response.headers.get("Content-Type") || "image/png";
     const frame = await decodeStaticImageToFrame(bytes, contentType, cols, rows);
-    await this.app.importDecodedAnimation({ name, timing: 100, frames: [frame] });
+    await this.app.importDecodedAnimation({ name, timing: 100, frames: [frame], mode: "replace" });
     this.setStatus(`Loaded "${name}" into editor.`);
   }
 }
