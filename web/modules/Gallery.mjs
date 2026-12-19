@@ -1,4 +1,5 @@
 import { Grid } from "./Grid.mjs";
+import { decodePmx } from "./PmxCodec.mjs";
 
 export class Gallery {
   elements = [];
@@ -33,7 +34,8 @@ export class Gallery {
           if (!detailResponse.ok) {
             throw new Error(`Response status: ${detailResponse.status}`);
           }
-          const preset = await detailResponse.json();
+          const buffer = await detailResponse.arrayBuffer();
+          const preset = decodePmx(buffer);
           nextElements.push(preset);
         } catch (err) {
           console.error(`Failed to load gallery entry ${file}:`, err);

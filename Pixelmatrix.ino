@@ -4,7 +4,6 @@
 #include <WiFiNINA.h>
 #include <WiFiClient.h>
 #include <WiFiServer.h>
-#include <ArduinoJson.h>
 #include "secrets.h"
 
 #define DATA_PIN 6    // Digital Pin 6
@@ -15,6 +14,14 @@
 #define LED_TYPE WS2815
 #define COLOR_ORDER GRB
 #define COLS 16
+#define ROWS (NUM_LEDS / COLS)
+
+#define PMX_HEADER_SIZE 48
+#define PMX_FRAME_BYTES (NUM_LEDS * 3)
+#define PMX_MAX_FILE_SIZE (PMX_HEADER_SIZE + 255UL * PMX_FRAME_BYTES)
+
+const uint8_t PMX_MAGIC[4] = {'P', 'M', 'X', '1'};
+const unsigned long READ_TIMEOUT_MS = 5000;
 
 CRGB leds[NUM_LEDS];
 
@@ -33,19 +40,55 @@ struct Request {
   String method;
   String path;
   String query;
-  String body;
+  size_t contentLength;
 };
 
 struct Animation {
-  int id;
-  int timing;
-  int frame_amount;
+  uint16_t id;
+  uint16_t timing;
+  uint8_t frame_amount;
   File file;  // Keep reference to the open file
   int currentFrameIndex;
-  CRGB frameBuffer[NUM_LEDS];  // Store only one frame at a time
 };
 
 Animation current_animation;
+
+uint16_t readU16LE(const uint8_t *buf) {
+  return (uint16_t)buf[0] | ((uint16_t)buf[1] << 8);
+}
+
+bool parsePmxHeader(const uint8_t *hdr, size_t totalSize, uint16_t &id, uint16_t &timing, uint8_t &frameAmount) {
+  if (memcmp(hdr, PMX_MAGIC, 4) != 0) {
+    return false;
+  }
+
+  id = readU16LE(hdr + 4);
+  timing = readU16LE(hdr + 6);
+  frameAmount = hdr[8];
+  uint8_t cols = hdr[9];
+  uint8_t rows = hdr[10];
+
+  if (id == 0 || frameAmount == 0 || cols != COLS || rows != ROWS) {
+    return false;
+  }
+
+  size_t expectedSize = (size_t)PMX_HEADER_SIZE + (size_t)frameAmount * (size_t)PMX_FRAME_BYTES;
+  if (totalSize != expectedSize) {
+    return false;
+  }
+
+  return true;
+}
+
+void resetCurrentAnimation() {
+  if (current_animation.file) {
+    current_animation.file.close();
+  }
+  current_animation.id = 0;
+  current_animation.timing = 0;
+  current_animation.frame_amount = 0;
+  current_animation.currentFrameIndex = -1;
+}
 
 File openNextGalleryFile() {
   bool rewound = false;
@@ -141,17 +184,6 @@ void setup() {
   /////// END SD
 }
 
-void drawBitmap(const CRGB *bitmap) {
-  for (int row = 0; row < NUM_LEDS / COLS; row++) {
-    int rowOffset = row * COLS;
-    for (int col = 0; col < COLS; col++) {
-      int ledCol = (row % 2 == 0) ? col : (COLS - col - 1);
-      leds[rowOffset + ledCol] = bitmap[rowOffset + col];
-    }
-  }
-  FastLED.show();
-}
-
 void drawAnimation(Animation &animation) {
   if (animation.frame_amount <= 1 || !animation.file) {
     return;
@@ -163,9 +195,7 @@ void drawAnimation(Animation &animation) {
   // Only reload and redraw when the frame actually changes
   if (frameIndex != animation.currentFrameIndex) {
     animation.currentFrameIndex = frameIndex;
-    if (loadFrame(frameIndex)) {
-      drawBitmap(animation.frameBuffer);
-    }
+    loadFrame(frameIndex);
   }
 }
 
@@ -175,57 +205,34 @@ bool loadFrame(int frameIndex) {
     return false;
   }
 
-  Serial.print(F("Loading frame at index "));
-  Serial.println(frameIndex);
-
-  JsonDocument filter;
-  filter["data"] = true;
-
-  current_animation.file.seek(0);
-
-  JsonDocument frameDoc;
-  DeserializationError error = deserializeJson(frameDoc, current_animation.file, DeserializationOption::Filter(filter));
-
-  if (error) {
-    Serial.print(F("deserializeJson() failed: "));
-    Serial.println(error.c_str());
-    return false;
-  }
-
-  JsonArray frames = frameDoc["data"].as<JsonArray>();
-  if (frames.isNull()) {
-    Serial.println(F("Frame data is null!"));
-    return false;
-  }
-
-  if (frameIndex < 0 || (size_t)frameIndex >= frames.size()) {
+  if (frameIndex < 0 || frameIndex >= current_animation.frame_amount) {
     Serial.println(F("Requested frame index is out of range!"));
     return false;
   }
 
-  JsonArray frame = frames[frameIndex].as<JsonArray>();
-  if (frame.isNull()) {
-    Serial.println(F("Frame is null!"));
+  uint32_t offset = (uint32_t)PMX_HEADER_SIZE + (uint32_t)frameIndex * (uint32_t)PMX_FRAME_BYTES;
+  if (!current_animation.file.seek(offset)) {
+    Serial.println(F("Failed to seek to frame offset!"));
     return false;
   }
 
-  if (frame.size() != NUM_LEDS) {
-    Serial.print(F("Frame has wrong dimensions: "));
-    Serial.println(frame.size());
-    return false;
-  }
+  uint8_t rowBuf[COLS * 3];
+  for (int row = 0; row < ROWS; row++) {
+    int bytesRead = current_animation.file.read(rowBuf, sizeof(rowBuf));
+    if (bytesRead != (int)sizeof(rowBuf)) {
+      Serial.println(F("Short read while loading frame!"));
+      return false;
+    }
 
-  for (size_t i = 0; i < NUM_LEDS; i++) {
-    const char *color = frame[i].as<const char*>();
-    if (color != nullptr && color[0] == '#') {
-      current_animation.frameBuffer[i] = CRGB((uint32_t)strtol(color + 1, NULL, 16));
-    } else {
-      current_animation.frameBuffer[i] = CRGB::Black;
+    int rowOffset = row * COLS;
+    for (int col = 0; col < COLS; col++) {
+      int ledCol = (row % 2 == 0) ? col : (COLS - col - 1);
+      int idx = col * 3;
+      leds[rowOffset + ledCol] = CRGB(rowBuf[idx], rowBuf[idx + 1], rowBuf[idx + 2]);
     }
   }
 
-  Serial.print(F("Successfully loaded frame "));
-  Serial.println(frameIndex);
+  FastLED.show();
   return true;
 }
 
@@ -242,58 +249,40 @@ void selectNextAnimation() {
 }
 
 void loadAnimation(File file) {
-  if (current_animation.file) {
-    current_animation.file.close();
-  }
-  current_animation.id = 0;
-  current_animation.timing = 0;
-  current_animation.frame_amount = 0;
-  current_animation.currentFrameIndex = -1;
+  resetCurrentAnimation();
 
-  JsonDocument filter;
-  filter["id"] = true;
-  filter["timing"] = true;
-  filter["frame_amount"] = true;
-
-  JsonDocument metadata;
-  Serial.println(F("Deserializing metadata"));
+  uint8_t hdr[PMX_HEADER_SIZE];
   file.seek(0);
-  DeserializationError error = deserializeJson(metadata, file, DeserializationOption::Filter(filter));
-
-  if (error) {
-    Serial.print(F("deserializeJson() failed: "));
-    Serial.println(error.c_str());
+  if (file.read(hdr, PMX_HEADER_SIZE) != PMX_HEADER_SIZE) {
+    Serial.println(F("Failed to read PMX1 header"));
     file.close();
     return;
   }
 
-  int frameAmount = metadata["frame_amount"] | 0;
-  if (frameAmount <= 0) {
-    Serial.println(F("Invalid frame_amount in animation metadata"));
+  uint16_t id = 0;
+  uint16_t timing = 0;
+  uint8_t frameAmount = 0;
+  if (!parsePmxHeader(hdr, (size_t)file.size(), id, timing, frameAmount)) {
+    Serial.println(F("Invalid PMX1 animation file"));
     file.close();
     return;
   }
 
-  int timing = metadata["timing"] | 100;
-  if (timing <= 0) {
-    timing = 100;
-  }
-
-  current_animation.id = metadata["id"] | 0;
-  current_animation.timing = timing;
+  current_animation.id = id;
+  current_animation.timing = (timing == 0) ? 100 : timing;
   current_animation.frame_amount = frameAmount;
-  current_animation.file = file;  // Keep reference to the open file for dynamic frame loading
+  current_animation.file = file;
 
-  Serial.print(F("Loaded metadata for animation with "));
+  Serial.print(F("Loaded PMX1 animation id="));
+  Serial.print(current_animation.id);
+  Serial.print(F(" frames="));
   Serial.print(current_animation.frame_amount);
-  Serial.println(F(" frames."));
+  Serial.print(F(" timing="));
+  Serial.println(current_animation.timing);
 
   if (loadFrame(0)) {
     current_animation.currentFrameIndex = 0;
-    drawBitmap(current_animation.frameBuffer);
   }
-
-  Serial.println(F("Finished creating animation"));
 }
 
 void loop() {
@@ -334,54 +323,6 @@ void sendError(int errorCode, WiFiClient &client) {
   printHeader(client, errorCode, httpStatusText(errorCode), "", 0, nullptr);
 }
 
-void saveFile(const Request &request, WiFiClient &client) {
-  JsonDocument filter;
-  filter["id"] = true;
-  JsonDocument doc;
-
-  DeserializationError error = deserializeJson(doc, request.body, DeserializationOption::Filter(filter));
-
-  if (error) {
-    Serial.print(F("deserializeJson() failed: "));
-    Serial.println(error.c_str());
-    sendError(400, client);
-    return;
-  }
-
-  int id = doc["id"] | 0;
-  if (id <= 0) {
-    sendError(400, client);
-    return;
-  }
-
-  String path = String("/gallery/");
-  path.concat(id);
-
-  bool wasActive = (current_animation.file && current_animation.id == id);
-  if (wasActive) {
-    current_animation.file.close();
-  }
-
-  SD.remove(path.c_str());
-  File dataFile = SD.open(path.c_str(), FILE_WRITE);
-  bool saved = false;
-  if (dataFile) {
-    dataFile.println(request.body);
-    dataFile.close();
-    saved = true;
-    printHeader(client, 200, F("OK"), "", 0, "no-store");
-  } else {
-    sendError(500, client);
-  }
-
-  if (wasActive && saved) {
-    File updated = SD.open(path.c_str());
-    if (updated) {
-      loadAnimation(updated);
-    }
-  }
-}
-
 void printHeader(WiFiClient &client, int code, const __FlashStringHelper *status, const String &type, long contentLength, const char *cacheControl) {
   client.print(F("HTTP/1.1 "));
   client.print(code);
@@ -389,6 +330,7 @@ void printHeader(WiFiClient &client, int code, const __FlashStringHelper *status
   client.println(status);
   client.println(F("Access-Control-Allow-Origin: *"));
   client.println(F("Access-Control-Allow-Methods: GET, POST, DELETE, OPTIONS"));
+  client.println(F("Access-Control-Allow-Headers: Content-Type"));
   client.println(F("Connection: close"));
   if (type.length() > 0) {
     client.print(F("Content-Type: "));
@@ -405,34 +347,129 @@ void printHeader(WiFiClient &client, int code, const __FlashStringHelper *status
   client.println();
 }
 
-void lsGallery(const Request &request, WiFiClient &client) {
-  File dir = SD.open(F("/gallery"));
-  if (!dir) {
+size_t readExactFromClient(WiFiClient &client, uint8_t *buf, size_t len, unsigned long timeoutMs) {
+  size_t total = 0;
+  unsigned long lastDataTime = millis();
+
+  while (total < len) {
+    int avail = client.available();
+    if (avail <= 0) {
+      if (!client.connected()) {
+        break;
+      }
+      if (millis() - lastDataTime >= timeoutMs) {
+        Serial.println(F("Timeout reached while reading request body"));
+        break;
+      }
+      delay(1);
+      continue;
+    }
+
+    size_t toRead = len - total;
+    if ((size_t)avail < toRead) {
+      toRead = (size_t)avail;
+    }
+    int n = client.read(buf + total, toRead);
+    if (n <= 0) {
+      break;
+    }
+    total += (size_t)n;
+    lastDataTime = millis();
+  }
+
+  return total;
+}
+
+void saveFile(const Request &request, WiFiClient &client) {
+  if (request.contentLength < PMX_HEADER_SIZE || request.contentLength > PMX_MAX_FILE_SIZE) {
+    sendError(400, client);
+    return;
+  }
+
+  uint8_t hdr[PMX_HEADER_SIZE];
+  if (readExactFromClient(client, hdr, PMX_HEADER_SIZE, READ_TIMEOUT_MS) != PMX_HEADER_SIZE) {
+    sendError(400, client);
+    return;
+  }
+
+  uint16_t id = 0;
+  uint16_t timing = 0;
+  uint8_t frameAmount = 0;
+  if (!parsePmxHeader(hdr, request.contentLength, id, timing, frameAmount) || timing < 10) {
+    sendError(400, client);
+    return;
+  }
+
+  String path = String("/gallery/");
+  path.concat(id);
+
+  bool wasActive = (current_animation.file && current_animation.id == id);
+  if (wasActive) {
+    resetCurrentAnimation();
+  }
+
+  SD.remove(path.c_str());
+  File dataFile = SD.open(path.c_str(), FILE_WRITE);
+  if (!dataFile) {
+    if (wasActive) {
+      gallery.rewindDirectory();
+      File fallback = openNextGalleryFile();
+      if (fallback) {
+        loadAnimation(fallback);
+      } else {
+        FastLED.clear();
+        FastLED.show();
+      }
+    }
     sendError(500, client);
     return;
   }
 
-  JsonDocument doc;
-  JsonArray files = doc["files"].to<JsonArray>();
+  bool readOk = true;
+  bool writeOk = (dataFile.write(hdr, PMX_HEADER_SIZE) == PMX_HEADER_SIZE);
 
-  while (true) {
-    File entry = dir.openNextFile();
-    if (!entry) {
+  size_t remaining = request.contentLength - PMX_HEADER_SIZE;
+  uint8_t buf[512];
+  while (remaining > 0 && writeOk) {
+    size_t chunk = (remaining > sizeof(buf)) ? sizeof(buf) : remaining;
+    size_t got = readExactFromClient(client, buf, chunk, READ_TIMEOUT_MS);
+    if (got != chunk) {
+      readOk = false;
       break;
     }
-    const char *name = entry.name();
-    if (!entry.isDirectory() && name != nullptr && name[0] != '.') {
-      files.add(String(name));
+    if (dataFile.write(buf, got) != got) {
+      writeOk = false;
+      break;
     }
-    entry.close();
+    remaining -= got;
   }
-  dir.close();
 
-  doc.shrinkToFit();
-  String json;
-  serializeJson(doc, json);
-  printHeader(client, 200, F("OK"), F("application/json"), (long)json.length(), "no-store");
-  client.print(json);
+  dataFile.close();
+
+  if (!readOk || !writeOk) {
+    SD.remove(path.c_str());
+    if (wasActive) {
+      gallery.rewindDirectory();
+      File fallback = openNextGalleryFile();
+      if (fallback) {
+        loadAnimation(fallback);
+      } else {
+        FastLED.clear();
+        FastLED.show();
+      }
+    }
+    sendError(!readOk ? 400 : 500, client);
+    return;
+  }
+
+  if (wasActive || !current_animation.file) {
+    File updated = SD.open(path.c_str());
+    if (updated) {
+      loadAnimation(updated);
+    }
+  }
+
+  printHeader(client, 200, F("OK"), "", 0, "no-store");
 }
 
 bool parsePositiveId(const String &raw, int &outId) {
@@ -453,6 +490,44 @@ bool parsePositiveId(const String &raw, int &outId) {
   return true;
 }
 
+void lsGallery(const Request &request, WiFiClient &client) {
+  File dir = SD.open(F("/gallery"));
+  if (!dir) {
+    sendError(500, client);
+    return;
+  }
+
+  String json = "{\"files\":[";
+  bool first = true;
+
+  while (true) {
+    File entry = dir.openNextFile();
+    if (!entry) {
+      break;
+    }
+    const char *name = entry.name();
+    if (!entry.isDirectory() && name != nullptr) {
+      String nameStr(name);
+      int parsedId = 0;
+      if (parsePositiveId(nameStr, parsedId)) {
+        if (!first) {
+          json += ',';
+        }
+        json += '"';
+        json += nameStr;
+        json += '"';
+        first = false;
+      }
+    }
+    entry.close();
+  }
+  dir.close();
+
+  json += "]}";
+  printHeader(client, 200, F("OK"), F("application/json"), (long)json.length(), "no-store");
+  client.print(json);
+}
+
 void deleteFile(const String &idStr, WiFiClient &client) {
   int id = 0;
   if (!parsePositiveId(idStr, id)) {
@@ -470,11 +545,7 @@ void deleteFile(const String &idStr, WiFiClient &client) {
 
   bool wasActive = (current_animation.file && current_animation.id == id);
   if (wasActive) {
-    current_animation.file.close();
-    current_animation.id = 0;
-    current_animation.timing = 0;
-    current_animation.frame_amount = 0;
-    current_animation.currentFrameIndex = -1;
+    resetCurrentAnimation();
   }
 
   if (!SD.remove(path.c_str())) {
@@ -518,7 +589,9 @@ void serveFile(const Request &request, WiFiClient &client) {
 
   String dataType = "text/plain";
   bool isStaticAsset = false;
-  if (filePath.endsWith(".htm") || filePath.endsWith(".html")) {
+  if (filePath.startsWith("/gallery/")) {
+    dataType = "application/octet-stream";
+  } else if (filePath.endsWith(".htm") || filePath.endsWith(".html")) {
     dataType = "text/html";
   } else if (filePath.endsWith(".css")) {
     dataType = "text/css";
@@ -592,6 +665,8 @@ void handleRequest(const Request &request, WiFiClient &client) {
 
 Request parseRequest(WiFiClient &client) {
   Request request;
+  request.contentLength = 0;
+
   String req = client.readStringUntil('\r');
   client.readStringUntil('\n');
 
@@ -613,45 +688,16 @@ Request parseRequest(WiFiClient &client) {
   }
 
   int raw_length = get_content_length(client);
-  size_t content_length = (raw_length > 0) ? (size_t)raw_length : 0;
-  Serial.print(F("Detected Content-Length: "));
-  Serial.println(content_length);
-
-  String bodyBuf;
-  if (content_length > 0 && content_length <= 8192) {
-    bodyBuf.reserve(content_length);
-  }
-
-  const unsigned long READ_TIMEOUT_MS = 5000;
-  unsigned long lastDataTime = millis();
-  while (bodyBuf.length() < content_length) {
-    size_t avail = client.available();
-    if (!avail) {
-      if (!client.connected()) {
-        Serial.println(F("Client disconnected while reading body"));
-        break;
-      }
-      if (millis() - lastDataTime >= READ_TIMEOUT_MS) {
-        Serial.println(F("Timeout reached while reading body"));
-        break;
-      }
-      delay(1);
-      continue;
-    }
-
-    lastDataTime = millis();
-    if (bodyBuf.length() + avail > content_length) {
-      avail = content_length - bodyBuf.length();
-    }
-
-    while (avail--) {
-      bodyBuf += (char)client.read();
-    }
-  }
-
+  request.contentLength = (raw_length > 0) ? (size_t)raw_length : 0;
   request.path = url;
   request.query = query;
-  request.body = bodyBuf;
+
+  Serial.print(F("Request "));
+  Serial.print(request.method);
+  Serial.print(' ');
+  Serial.print(request.path);
+  Serial.print(F(" Content-Length="));
+  Serial.println(request.contentLength);
 
   return request;
 }
