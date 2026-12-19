@@ -65,16 +65,29 @@ test("decodePmx rejects invalid magic and mismatched length", () => {
   assert.throws(() => decodePmx(truncated), /Invalid PMX length/);
 });
 
-test("migrated sd/gallery binary files decode and re-encode byte-for-byte", () => {
-  const expected = [
-    { file: "1", id: 1, name: "Baum", timing: 1000, frames: 1, size: 816 },
-    { file: "2", id: 2, name: "Vulkan", timing: 100, frames: 1, size: 816 },
-    { file: "3", id: 3, name: "greenyellow", timing: 100, frames: 2, size: 1584 },
-  ];
+test("all sd/gallery binary files decode and re-encode byte-for-byte", () => {
+  const expected = new Map([
+    ["1", { id: 1, name: "Baum", timing: 1000, frames: 1, size: 816 }],
+    ["2", { id: 2, name: "Vulkan", timing: 100, frames: 1, size: 816 }],
+    ["3", { id: 3, name: "greenyellow", timing: 100, frames: 2, size: 1584 }],
+    ["4", { id: 4, name: "Herz", timing: 250, frames: 4, size: 3120 }],
+    ["5", { id: 5, name: "Lagerfeuer", timing: 180, frames: 4, size: 3120 }],
+    ["6", { id: 6, name: "SpaceInvader", timing: 350, frames: 4, size: 3120 }],
+    ["7", { id: 7, name: "Regenbogen", timing: 100, frames: 8, size: 6192 }],
+    ["8", { id: 8, name: "MatrixRain", timing: 110, frames: 16, size: 12336 }],
+  ]);
 
-  for (const spec of expected) {
-    const raw = new Uint8Array(fs.readFileSync(path.join(GALLERY_DIR, spec.file)));
-    assert.equal(raw.byteLength, spec.size, `Unexpected size for gallery/${spec.file}`);
+  const files = fs
+    .readdirSync(GALLERY_DIR)
+    .filter((name) => !name.startsWith("."))
+    .sort((a, b) => Number(a) - Number(b));
+
+  assert.deepEqual(files, Array.from(expected.keys()));
+
+  for (const file of files) {
+    const spec = expected.get(file);
+    const raw = new Uint8Array(fs.readFileSync(path.join(GALLERY_DIR, file)));
+    assert.equal(raw.byteLength, spec.size, `Unexpected size for gallery/${file}`);
 
     const decoded = decodePmx(raw);
     assert.equal(decoded.id, spec.id);
@@ -83,6 +96,6 @@ test("migrated sd/gallery binary files decode and re-encode byte-for-byte", () =
     assert.equal(decoded.frame_amount, spec.frames);
 
     const reencoded = encodePmx(decoded, decoded.cols, decoded.rows);
-    assert.deepEqual(reencoded, raw, `Roundtrip mismatch for gallery/${spec.file}`);
+    assert.deepEqual(reencoded, raw, `Roundtrip mismatch for gallery/${file}`);
   }
 });
