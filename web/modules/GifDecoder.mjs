@@ -354,6 +354,10 @@ export function decodeGif(input) {
       continue;
     }
 
+    if (introducer === 0x00) {
+      continue;
+    }
+
     throw new Error(`Unexpected GIF block introducer: 0x${introducer.toString(16)}`);
   }
 
@@ -368,19 +372,59 @@ export function decodeGif(input) {
   };
 }
 
-export function rgbaToMatrixFrame(rgba, srcWidth, srcHeight, cols = 16, rows = 16) {
+export function estimateGifTiming(frames) {
+  if (!Array.isArray(frames) || frames.length === 0) {
+    return 100;
+  }
+  let sum = 0;
+  let count = 0;
+  for (const frame of frames) {
+    const delay = Number(frame && frame.delayMs);
+    if (Number.isFinite(delay) && delay > 0) {
+      sum += delay;
+      count++;
+    }
+  }
+  const avg = count > 0 ? Math.round(sum / count) : 100;
+  return Math.min(20000, Math.max(10, avg));
+}
+
+export function sampleFrames(frames, maxFrames = 255) {
+  if (!Array.isArray(frames) || frames.length === 0) {
+    return { frames: [], scale: 1 };
+  }
+  const limit = Math.min(255, Math.max(1, Math.floor(Number(maxFrames) || 255)));
+  if (frames.length <= limit) {
+    return { frames: frames.slice(), scale: 1 };
+  }
+  const sampled = [];
+  for (let i = 0; i < limit; i++) {
+    const idx = Math.floor((i * frames.length) / limit);
+    sampled.push(frames[idx]);
+  }
+  return { frames: sampled, scale: frames.length / limit };
+}
+
+export function rgbaToMatrixFrame(rgba, srcWidth, srcHeight, cols = 16, rows = 16, options = {}) {
   const frame = new Array(cols * rows).fill("#000000");
   if (srcWidth <= 0 || srcHeight <= 0) {
     return frame;
   }
 
-  const scale = Math.min(cols / srcWidth, rows / srcHeight);
+  const fit = options && options.fit === "cover" ? "cover" : "contain";
+  const sampling = options && options.sampling ? options.sampling : "auto";
+  const scale =
+    fit === "cover"
+      ? Math.max(cols / srcWidth, rows / srcHeight)
+      : Math.min(cols / srcWidth, rows / srcHeight);
   const drawWidth = srcWidth * scale;
   const drawHeight = srcHeight * scale;
   const offsetX = (cols - drawWidth) / 2;
   const offsetY = (rows - drawHeight) / 2;
+  const useNearest =
+    sampling === "nearest" || (sampling !== "smooth" && srcWidth <= cols && srcHeight <= rows);
 
-  if (srcWidth <= cols && srcHeight <= rows) {
+  if (useNearest) {
     // Nearest-neighbor keeps small pixel art (e.g. 8x8 LaMetric icons) razor sharp.
     for (let y = 0; y < rows; y++) {
       const sy = Math.floor((y + 0.5 - offsetY) / scale);
@@ -403,7 +447,7 @@ export function rgbaToMatrixFrame(rgba, srcWidth, srcHeight, cols = 16, rows = 1
     return frame;
   }
 
-  // Box-average downsampling for images larger than the matrix.
+  // Box-average downsampling for smooth scaling.
   for (let y = 0; y < rows; y++) {
     const sy0 = Math.max(0, Math.floor((y - offsetY) / scale));
     const sy1 = Math.min(srcHeight, Math.ceil((y + 1 - offsetY) / scale));

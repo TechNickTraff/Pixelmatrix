@@ -28,6 +28,11 @@ body {
     border-color: #3197EE;
 }
 
+#canvas.drag-over {
+    border-color: #3197EE;
+    box-shadow: 0 0 0 4px rgba(49, 151, 238, 0.35);
+}
+
 .container {
     width: 100%;
     padding: 5px 0px;
@@ -84,7 +89,7 @@ h4 {
 }
 
 input[type="file"] {
-    float: right;
+    max-width: 100%;
 }
 
 input[type="text"] {
@@ -142,14 +147,118 @@ button:disabled {
     font-weight: bold;
 }
 
+.frame-bar {
+    padding: 8px 10px;
+    margin-bottom: 8px;
+    background: white;
+    border: #89b 4px solid;
+    border-radius: 8px;
+}
+
+.frame-bar-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 8px;
+}
+
+.frame-counter {
+    font-weight: bold;
+    color: #212121;
+}
+
+.timing-control {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-weight: bold;
+}
+
+.timing-control input[type="number"],
+.import-options input[type="number"] {
+    width: 4.5em;
+    padding: 4px 6px;
+    border: #89b 3px solid;
+    border-radius: 6px;
+    background: white;
+    font-size: 0.9rem;
+}
+
+.frame-list {
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 5px;
+    overflow-x: auto;
+    padding-bottom: 4px;
+    scrollbar-width: thin;
+}
+
+.frame-chip {
+    min-width: 36px;
+    height: 32px;
+    padding: 0 8px;
+    margin-right: 0;
+    border: #89b 3px solid;
+    border-radius: 6px;
+    background: white;
+    color: #212121;
+    font-size: 0.85rem;
+    font-weight: bold;
+    flex-shrink: 0;
+    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.frame-chip:hover {
+    border-color: #3197EE;
+    background: #f0f7ff;
+}
+
+.frame-chip.active {
+    background: #3197EE;
+    border-color: #3197EE;
+    color: white;
+}
+
+.frame-chip.preview-active {
+    background: #35D461;
+    border-color: #35D461;
+    color: white;
+}
+
 .frame-actions {
     display: flex;
-    gap: 8px;
-    margin-bottom: 10px;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 8px;
 }
 
 .frame-actions button {
-    flex-grow: 1;
+    flex: 1 1 auto;
+    margin-right: 0;
+    padding: 7px 10px;
+    border-width: 3px;
+    font-size: 0.85rem;
+    white-space: nowrap;
+}
+
+.danger-btn {
+    border-color: #D2042D;
+    color: #D2042D;
+}
+
+.danger-btn:hover:not(:disabled) {
+    background: #D2042D;
+    color: white;
+}
+
+.preview-actions {
+    margin-bottom: 10px;
+}
+
+.preview-actions button {
+    width: 100%;
     margin-right: 0;
     padding: 8px 12px;
 }
@@ -160,75 +269,68 @@ button:disabled {
     color: white;
 }
 
-.radio-group {
+.import-dropzone {
     display: flex;
-    margin-bottom: 10px;
-    justify-content: stretch;
-}
-
-.radio {
-    padding: 8px;
-    background: white;
-    border: #89b 4px solid;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin: 0 10px 8px;
+    padding: 10px 12px;
+    border: 3px dashed #89b;
     border-radius: 8px;
-    margin-right: 5px;
-    flex-grow: 1;
-    flex-wrap: nowrap;
+    background: #f5f9ff;
+    transition: border-color 150ms ease, background-color 150ms ease;
+}
+
+.import-dropzone.drag-over {
+    border-color: #3197EE;
+    background: #e1f0ff;
+}
+
+.container .import-label {
+    margin: 0;
+    font-weight: bold;
+    font-size: 0.9rem;
+}
+
+.import-options {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 0 10px 4px;
+}
+
+.container .import-options label {
     display: flex;
     align-items: center;
-    justify-content: space-around;
-}
-
-.radio:last-child {
-    margin-right: 0;
-}
-
-input[type="number"] {
-    height: 100%;
-    border: 0px;
-    display: block;
-    width: 4em;
-}
-
-.radio input[type=radio] {
-  position: absolute;
-  opacity: 0;
-}
-
-.radio-label {
-    display: flex;
-    align-items: center;
+    gap: 4px;
+    margin: 0;
+    font-size: 0.82rem;
     font-weight: bold;
 }
 
-.radio input[type=radio] + .radio-label:before {
-  content: "";
-  background: white;
-  border-radius: 8px;
-  border: #89b 4px solid;
-  display: block;
-  width: 20px;
-  height: 20px;
-  margin-right: 5px;
-  cursor: pointer;
-  transition: all 250ms ease;
+.import-options select {
+    padding: 4px 6px;
+    border: #89b 3px solid;
+    border-radius: 6px;
+    background: white;
+    font-size: 0.85rem;
 }
 
-.radio input[type=radio]:checked + .radio-label:before {
-  background-color: #3197EE;
-  box-shadow: inset 0 0 0 4px #f4f4f4;
+.import-options button {
+    margin-right: 0;
+    padding: 5px 10px;
+    border-width: 3px;
+    font-size: 0.82rem;
 }
-.radio input[type=radio]:focus + .radio-label:before {
-  outline: none;
-  border-color: #3197EE;
-}
-.radio input[type=radio]:disabled + .radio-label:before {
-  box-shadow: inset 0 0 0 4px #f4f4f4;
-  border-color: #b4b4b4;
-  background: #b4b4b4;
-}
-.radio input[type=radio] + .radio-label:empty:before {
-  margin-right: 0;
+
+.import-status {
+    margin: 4px 10px 8px;
+    color: #568;
+    font-size: 0.85rem;
+    min-height: 1.1em;
 }
 
 .controls {

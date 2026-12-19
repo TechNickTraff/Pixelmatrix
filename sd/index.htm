@@ -18,35 +18,26 @@
                 <input id="brightness" type="range" min="0" max="255" value="255">
                 <span id="brightness-value">100%</span>
             </div>
-            <div class="radio-group">
-                <div class="radio">
-                    <input class="frame-selector" id="frame-1" name="radio" type="radio" data-frame="1" checked>
-                    <label for="frame-1" class="radio-label">1</label>
+            <div class="frame-bar">
+                <div class="frame-bar-header">
+                    <span id="frame-counter" class="frame-counter">Frame 1 / 1</span>
+                    <label class="timing-control" for="timing">
+                        <span>Timing</span>
+                        <input id="timing" type="number" min="10" max="20000" value="100">
+                        <span>ms</span>
+                    </label>
                 </div>
-                <div class="radio">
-                    <input class="frame-selector" id="frame-2" name="radio" type="radio"  data-frame="2">
-                    <label  for="frame-2" class="radio-label">2</label>
-                </div>
-                <div class="radio">
-                    <input class="frame-selector" id="frame-3" name="radio" type="radio" data-frame="3">
-                    <label for="frame-3" class="radio-label">3</label>
-                </div>
-                <div class="radio">
-                    <input class="frame-selector" id="frame-4" name="radio" type="radio" data-frame="4">
-                    <label for="frame-4" class="radio-label">4</label>
-                </div>
-                <div class="radio">
-                    <input class="frame-selector" id="frame-5" name="radio" type="radio" data-frame="5">
-                    <label for="frame-5" class="radio-label">5</label>
-                </div>
-                <div class="radio">
-                    <input id="timing" type="number" min="10" max="20000" value="100">
-                    <span>ms</span>
-                </div>
+                <div id="frame-list" class="frame-list" role="tablist" aria-label="Animation frames"></div>
             </div>
             <div class="frame-actions">
+                <button id="add-frame" type="button" title="Insert a new blank frame after the current frame">+ Add</button>
+                <button id="duplicate-frame" type="button" title="Duplicate current frame after it">Duplicate</button>
+                <button id="move-frame-left" type="button" title="Move current frame left">&larr; Move</button>
+                <button id="move-frame-right" type="button" title="Move current frame right">Move &rarr;</button>
+                <button id="delete-frame" type="button" class="danger-btn" title="Delete current frame">Delete</button>
+            </div>
+            <div class="preview-actions">
                 <button id="preview-toggle" type="button" title="Play frames locally in the browser editor (does not send to the matrix)">&#9654; Play in Editor</button>
-                <button id="duplicate-frame" type="button" title="Copy current frame to the next frame">Duplicate &rarr; Next</button>
             </div>
             <canvas id="canvas" width="512" height="512"></canvas>
             <div class="container">
@@ -68,9 +59,37 @@
             <div class="container">
                 <h4>Presets</h4>
                 <div id="gallery"></div>
-                <h4>Special</h4>
-                <label for="image-load">Import</label>
-                <input type="file" id="image-load" name="image-load" accept="image/*" />
+                <h4>Import Image / GIF</h4>
+                <div id="import-dropzone" class="import-dropzone">
+                    <label for="image-load" class="import-label">Drop GIF or image(s) here, or browse:</label>
+                    <input type="file" id="image-load" name="image-load" accept="image/*" multiple />
+                </div>
+                <div class="import-options">
+                    <label>Mode
+                        <select id="import-mode">
+                            <option value="replace">Replace</option>
+                            <option value="append">Append</option>
+                        </select>
+                    </label>
+                    <label>Fit
+                        <select id="import-fit">
+                            <option value="contain">Fit</option>
+                            <option value="cover">Fill (Crop)</option>
+                        </select>
+                    </label>
+                    <label>Scale
+                        <select id="import-sampling">
+                            <option value="auto">Auto</option>
+                            <option value="nearest">Pixel Art</option>
+                            <option value="smooth">Smooth</option>
+                        </select>
+                    </label>
+                    <label>Max frames
+                        <input id="import-max-frames" type="number" min="1" max="255" value="255">
+                    </label>
+                    <button id="import-reapply" type="button" disabled title="Re-apply current fit/scale/max-frames options to the last imported file(s)">Re-apply</button>
+                </div>
+                <p id="import-status" class="import-status"></p>
                 <h4>LaMetric Icons</h4>
                 <div class="lametric-controls">
                     <input type="text" id="lametric-query" placeholder="Search LaMetric or ID (e.g. heart, 61)" />
