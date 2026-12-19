@@ -11,12 +11,10 @@ import {
   sampleFrames,
 } from "./GifDecoder.mjs";
 import { LaMetricImporter } from "./LaMetric.mjs";
+import { CropModal } from "./CropModal.mjs";
 
 const MAX_FRAMES = 255;
-
-function byteToHex(value) {
-  return value.toString(16).padStart(2, "0");
-}
+const MAX_DECODE_DIM = 512;
 
 function sortFilesNaturally(fileList) {
   return Array.from(fileList).sort((a, b) =>
@@ -34,6 +32,8 @@ class App {
   previewIndex = 0;
   brightnessTimer = null;
   lastImportFiles = null;
+  lastImportCrop = null;
+  lastImportCropSize = null;
   frames = [];
 
   settings = {
@@ -54,6 +54,7 @@ class App {
     });
     this.gallery = new Gallery(this);
     this.lametric = new LaMetricImporter(this);
+    this.cropModal = new CropModal();
   }
 
   static getInstance(settings) {
@@ -89,6 +90,7 @@ class App {
     this.import_fit = document.querySelector("#import-fit");
     this.import_sampling = document.querySelector("#import-sampling");
     this.import_max_frames = document.querySelector("#import-max-frames");
+    this.import_crop_button = document.querySelector("#import-crop");
     this.import_reapply_button = document.querySelector("#import-reapply");
     this.import_status = document.querySelector("#import-status");
 
@@ -105,9 +107,18 @@ class App {
     );
     this.bindDropZone(this.import_dropzone);
     this.bindDropZone(this.canvas);
+    this.import_crop_button.addEventListener("click", () => {
+      if (this.lastImportFiles && this.lastImportFiles.length > 0) {
+        this.importFiles(this.lastImportFiles, { mode: "replace", forceCrop: true });
+      }
+    });
     this.import_reapply_button.addEventListener("click", () => {
       if (this.lastImportFiles && this.lastImportFiles.length > 0) {
-        this.importFiles(this.lastImportFiles, { mode: "replace" });
+        this.importFiles(this.lastImportFiles, {
+          mode: "replace",
+          skipCropPrompt: true,
+          useSavedCrop: true,
+        });
       }
     });
     this.save_button.addEventListener("click", () => this.save());
@@ -461,41 +472,29 @@ class App {
     await this.importFiles(files);
   }
 
-  decodeStaticImageFile(file, fit, sampling) {
+  decodeStaticImageToRgba(file) {
     return new Promise((resolve, reject) => {
       const url = URL.createObjectURL(file);
       const img = new Image();
       img.onload = () => {
         try {
-          const cols = this.settings.column_count;
-          const rows = this.settings.row_count;
-          const offCanvas = document.createElement("canvas");
-          offCanvas.width = cols;
-          offCanvas.height = rows;
-          const offCtx = offCanvas.getContext("2d");
-          const useNearest =
-            sampling === "nearest" || (sampling !== "smooth" && img.width <= cols && img.height <= rows);
-          offCtx.imageSmoothingEnabled = !useNearest;
-          offCtx.fillStyle = "#000000";
-          offCtx.fillRect(0, 0, cols, rows);
-
-          const scale =
-            fit === "cover"
-              ? Math.max(cols / img.width, rows / img.height)
-              : Math.min(cols / img.width, rows / img.height);
-          const drawWidth = img.width * scale;
-          const drawHeight = img.height * scale;
-          const offsetX = (cols - drawWidth) / 2;
-          const offsetY = (rows - drawHeight) / 2;
-          offCtx.drawImage(img, 0, 0, img.width, img.height, offsetX, offsetY, drawWidth, drawHeight);
-
-          const pixels = offCtx.getImageData(0, 0, cols, rows).data;
-          const frame = new Array(cols * rows);
-          for (let i = 0; i < cols * rows; i++) {
-            const p = i * 4;
-            frame[i] = `#${byteToHex(pixels[p])}${byteToHex(pixels[p + 1])}${byteToHex(pixels[p + 2])}`;
+          let width = img.naturalWidth || img.width;
+          let height = img.naturalHeight || img.height;
+          if (width <= 0 || height <= 0) {
+            throw new Error(`Invalid image dimensions in "${file.name}"`);
           }
-          resolve(frame);
+          if (width > MAX_DECODE_DIM || height > MAX_DECODE_DIM) {
+            const scale = Math.min(MAX_DECODE_DIM / width, MAX_DECODE_DIM / height);
+            width = Math.max(1, Math.round(width * scale));
+            height = Math.max(1, Math.round(height * scale));
+          }
+          const offCanvas = document.createElement("canvas");
+          offCanvas.width = width;
+          offCanvas.height = height;
+          const offCtx = offCanvas.getContext("2d");
+          offCtx.drawImage(img, 0, 0, width, height);
+          const rgba = offCtx.getImageData(0, 0, width, height).data;
+          resolve({ rgba, width, height });
         } catch (err) {
           reject(err);
         } finally {
@@ -518,7 +517,7 @@ class App {
     const opts = { ...this.getImportOptions(), ...overrides };
     const cols = this.settings.column_count;
     const rows = this.settings.row_count;
-    const rawFrames = [];
+    const decodedFrames = [];
     const delayEntries = [];
 
     this.setImportStatus(`Decoding ${files.length} file(s)...`);
@@ -530,17 +529,17 @@ class App {
         if (isGif(bytes)) {
           const decoded = decodeGif(bytes);
           for (const frame of decoded.frames) {
-            rawFrames.push(
-              rgbaToMatrixFrame(frame.rgba, frame.width, frame.height, cols, rows, {
-                fit: opts.fit,
-                sampling: opts.sampling,
-              }),
-            );
+            decodedFrames.push({
+              rgba: frame.rgba,
+              width: frame.width,
+              height: frame.height,
+              delayMs: frame.delayMs,
+            });
             delayEntries.push({ delayMs: frame.delayMs });
           }
         } else {
-          const frame = await this.decodeStaticImageFile(file, opts.fit, opts.sampling);
-          rawFrames.push(frame);
+          const imgFrame = await this.decodeStaticImageToRgba(file);
+          decodedFrames.push({ ...imgFrame, delayMs: 0 });
         }
       }
     } catch (err) {
@@ -550,18 +549,81 @@ class App {
       return;
     }
 
-    if (rawFrames.length === 0) {
+    if (decodedFrames.length === 0) {
       this.setImportStatus("No frames found in selected file(s).");
       return;
     }
 
-    const sampled = sampleFrames(rawFrames, opts.maxFrames);
+    const baseName = files[0].name.replace(/\.[^.]+$/, "") || "Import";
+    const first = decodedFrames[0];
     const hasGifTiming = delayEntries.length > 0;
+    const previewTiming = hasGifTiming ? estimateGifTiming(delayEntries) : 100;
+    const sameCropDims =
+      this.lastImportCrop &&
+      this.lastImportCropSize &&
+      this.lastImportCropSize.width === first.width &&
+      this.lastImportCropSize.height === first.height;
+
+    let activeCrop = null;
+    if (overrides.forceCrop || (!overrides.skipCropPrompt && first.width !== first.height)) {
+      const choice = await this.cropModal.open({
+        name: baseName,
+        frames: decodedFrames,
+        width: first.width,
+        height: first.height,
+        timing: previewTiming,
+        sampling: opts.sampling,
+        initialCrop: overrides.forceCrop && sameCropDims ? this.lastImportCrop : null,
+      });
+
+      if (choice.action === "cancel") {
+        this.setImportStatus("Import cancelled.");
+        return;
+      }
+
+      if (choice.action === "crop") {
+        activeCrop = choice.crop;
+        opts.sampling = choice.sampling;
+        if (this.import_sampling) {
+          this.import_sampling.value = choice.sampling;
+        }
+        this.lastImportCrop = choice.crop;
+        this.lastImportCropSize = { width: first.width, height: first.height };
+      } else {
+        opts.fit = "contain";
+        opts.sampling = choice.sampling;
+        if (this.import_fit) {
+          this.import_fit.value = "contain";
+        }
+        if (this.import_sampling) {
+          this.import_sampling.value = choice.sampling;
+        }
+        this.lastImportCrop = null;
+        this.lastImportCropSize = null;
+      }
+    } else if (overrides.useSavedCrop && sameCropDims) {
+      activeCrop = this.lastImportCrop;
+    } else {
+      this.lastImportCrop = null;
+      this.lastImportCropSize = null;
+    }
+
+    const rawFrames = decodedFrames.map((frame) =>
+      rgbaToMatrixFrame(frame.rgba, frame.width, frame.height, cols, rows, {
+        fit: opts.fit,
+        sampling: opts.sampling,
+        crop:
+          activeCrop && frame.width === first.width && frame.height === first.height
+            ? activeCrop
+            : null,
+      }),
+    );
+
+    const sampled = sampleFrames(rawFrames, opts.maxFrames);
     const baseTiming = hasGifTiming
-      ? estimateGifTiming(delayEntries)
+      ? previewTiming
       : Math.min(20000, Math.max(10, parseInt(this.timing_field.value, 10) || 100));
     const timing = Math.min(20000, Math.max(10, Math.round(baseTiming * sampled.scale)));
-    const baseName = files[0].name.replace(/\.[^.]+$/, "") || "Import";
 
     const result = await this.importDecodedAnimation({
       name: baseName,
@@ -574,12 +636,18 @@ class App {
     if (this.import_reapply_button) {
       this.import_reapply_button.disabled = false;
     }
+    if (this.import_crop_button) {
+      this.import_crop_button.disabled = false;
+    }
 
     const parts = [];
     if (opts.mode === "append") {
       parts.push(`Appended ${result.imported} frame(s) (total ${result.totalFrames})`);
     } else {
       parts.push(`Imported ${result.imported} frame(s)`);
+    }
+    if (activeCrop) {
+      parts.push(`cropped ${activeCrop.width}×${activeCrop.height}`);
     }
     if (rawFrames.length > sampled.frames.length) {
       parts.push(`sampled from ${rawFrames.length}`);

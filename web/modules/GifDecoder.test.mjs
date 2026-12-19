@@ -192,3 +192,43 @@ test("sampleFrames keeps arrays within limit and evenly subsamples larger ones",
   assert.deepEqual(sub.frames, [0, 2, 5, 7]);
   assert.equal(sub.scale, 2.5);
 });
+
+test("rgbaToMatrixFrame crops to the requested square region in nearest and smooth modes", () => {
+  // 32x16 image: left half solid red, right half solid blue
+  const w = 32;
+  const h = 16;
+  const rgba = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const idx = (y * w + x) * 4;
+      rgba[idx] = x < 16 ? 255 : 0;
+      rgba[idx + 1] = 0;
+      rgba[idx + 2] = x < 16 ? 0 : 255;
+      rgba[idx + 3] = 255;
+    }
+  }
+
+  const cropRightNearest = rgbaToMatrixFrame(rgba, w, h, 16, 16, {
+    crop: { x: 16, y: 0, width: 16, height: 16 },
+    sampling: "nearest",
+  });
+  assert.equal(cropRightNearest[0], "#0000ff");
+  assert.equal(cropRightNearest[255], "#0000ff");
+
+  const cropLeftSmooth = rgbaToMatrixFrame(rgba, w, h, 16, 16, {
+    crop: { x: 0, y: 0, width: 16, height: 16 },
+    sampling: "smooth",
+  });
+  assert.equal(cropLeftSmooth[0], "#ff0000");
+  assert.equal(cropLeftSmooth[255], "#ff0000");
+
+  // Center crop across the seam: left 8 cols red, right 8 cols blue
+  const cropCenter = rgbaToMatrixFrame(rgba, w, h, 16, 16, {
+    crop: { x: 8, y: 0, width: 16, height: 16 },
+    sampling: "nearest",
+  });
+  assert.equal(cropCenter[0], "#ff0000");
+  assert.equal(cropCenter[7], "#ff0000");
+  assert.equal(cropCenter[8], "#0000ff");
+  assert.equal(cropCenter[15], "#0000ff");
+});
