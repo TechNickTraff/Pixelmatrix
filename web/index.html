@@ -97,7 +97,30 @@
                     <button id="lametric-search" type="button">Browse / Search</button>
                 </div>
                 <p id="lametric-status" class="lametric-status"></p>
-                <div id="lametric-results"></div>
+                <div id="lametric-results" class="icon-results"></div>
+                <h4>AWTRIX Hub Icons</h4>
+                <div class="awtrix-key-row">
+                    <input type="password" id="awtrix-key" placeholder="AWTRIX Hub connection key" autocomplete="off" />
+                    <button id="awtrix-key-save" type="button">Save Key</button>
+                    <button id="awtrix-key-clear" type="button">Clear</button>
+                </div>
+                <p class="awtrix-key-help">
+                    <span id="awtrix-key-status">Loading Hub key from matrix...</span>
+                    &middot; <a href="https://awtrix.de/account/settings" target="_blank" rel="noopener">Get key</a>
+                </p>
+                <div class="lametric-controls">
+                    <input type="text" id="awtrix-query" placeholder="Search AWTRIX icons or paste URL/slug" />
+                    <select id="awtrix-size" aria-label="Filter AWTRIX icons by size">
+                        <option value="all">All</option>
+                        <option value="16x16">16&times;16</option>
+                        <option value="8x8">8&times;8</option>
+                        <option value="12x12">12&times;12</option>
+                        <option value="animated">GIF only</option>
+                    </select>
+                    <button id="awtrix-search" type="button">Browse / Search</button>
+                </div>
+                <p id="awtrix-status" class="lametric-status"></p>
+                <div id="awtrix-results" class="icon-results"></div>
             </div>
         </div>
         <dialog id="crop-dialog" class="crop-dialog">

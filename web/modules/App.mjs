@@ -11,6 +11,7 @@ import {
   sampleFrames,
 } from "./GifDecoder.mjs";
 import { LaMetricImporter } from "./LaMetric.mjs";
+import { AwtrixImporter } from "./Awtrix.mjs";
 import { CropModal } from "./CropModal.mjs";
 
 const MAX_FRAMES = 255;
@@ -54,6 +55,7 @@ class App {
     });
     this.gallery = new Gallery(this);
     this.lametric = new LaMetricImporter(this);
+    this.awtrix = new AwtrixImporter(this);
     this.cropModal = new CropModal();
   }
 
@@ -838,6 +840,7 @@ class App {
     this.scheduleRender();
     this.gallery.fetch();
     this.fetchStatus();
+    this.awtrix.loadKey();
   }
 
   import(save) {

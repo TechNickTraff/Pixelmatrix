@@ -438,13 +438,70 @@ button:disabled {
     min-height: 1.1em;
 }
 
-#lametric-results {
+#lametric-results,
+#awtrix-results {
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
     padding: 0 10px 8px;
     max-height: 240px;
     overflow-y: auto;
+}
+
+.awtrix-key-row {
+    display: flex;
+    gap: 6px;
+    padding: 0 10px;
+    margin-bottom: 4px;
+}
+
+.awtrix-key-row input[type="password"] {
+    flex-grow: 1;
+    min-width: 0;
+    padding: 6px 8px;
+    font-size: 0.9rem;
+    background-color: white;
+    border: #89b 3px solid;
+    border-radius: 8px;
+}
+
+.awtrix-key-row button {
+    margin-right: 0;
+    padding: 6px 10px;
+    border-width: 3px;
+    font-size: 0.85rem;
+    white-space: nowrap;
+}
+
+.awtrix-key-help {
+    margin: 2px 10px 8px;
+    color: #568;
+    font-size: 0.82rem;
+}
+
+.awtrix-key-help a {
+    color: #3197EE;
+    font-weight: bold;
+}
+
+#awtrix-size {
+    padding: 6px 6px;
+    border: #89b 3px solid;
+    border-radius: 8px;
+    background: white;
+    font-size: 0.85rem;
+}
+
+.icon-size-badge {
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    padding: 1px 3px;
+    border-radius: 4px;
+    background: rgba(0, 0, 0, 0.7);
+    color: white;
+    font-size: 0.55rem;
+    font-weight: bold;
 }
 
 .lametric-item {

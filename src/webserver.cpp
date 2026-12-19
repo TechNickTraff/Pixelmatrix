@@ -273,6 +273,119 @@ static void playAnimation(const String &idStr, WiFiClient &client) {
   sendStatus(client);
 }
 
+static void appendJsonEscaped(String &out, const String &value) {
+  for (size_t i = 0; i < value.length(); i++) {
+    char c = value.charAt(i);
+    if (c == '"' || c == '\\') {
+      out += '\\';
+      out += c;
+    } else if ((uint8_t)c >= 0x20) {
+      out += c;
+    }
+  }
+}
+
+static bool readAwtrixKey(String &outKey) {
+  outKey = "";
+  if (!sd.exists(AWTRIX_KEY_PATH)) {
+    return true;
+  }
+  FsFile file;
+  if (!file.open(AWTRIX_KEY_PATH, O_RDONLY)) {
+    return false;
+  }
+  char buf[AWTRIX_KEY_MAX_LEN + 1];
+  int n = file.read(buf, AWTRIX_KEY_MAX_LEN);
+  file.close();
+  if (n < 0) {
+    return false;
+  }
+  buf[n] = '\0';
+  outKey = String(buf);
+  outKey.trim();
+  return true;
+}
+
+static void sendAwtrixKeyResponse(WiFiClient &client, const String &key) {
+  String json = "{\"key\":\"";
+  appendJsonEscaped(json, key);
+  json += "\"}";
+  printHeader(client, 200, F("OK"), F("application/json"), (long)json.length(), "no-store");
+  client.print(json);
+}
+
+static void handleAwtrixKey(const Request &request, WiFiClient &client) {
+  if (request.method == "GET") {
+    String key;
+    if (!readAwtrixKey(key)) {
+      sendError(500, client);
+      return;
+    }
+    sendAwtrixKeyResponse(client, key);
+    return;
+  }
+
+  if (request.method == "DELETE") {
+    if (sd.exists(AWTRIX_KEY_PATH)) {
+      sd.remove(AWTRIX_KEY_PATH);
+    }
+    sendAwtrixKeyResponse(client, "");
+    return;
+  }
+
+  if (request.method == "POST") {
+    if (request.contentLength > AWTRIX_KEY_MAX_LEN) {
+      sendError(400, client);
+      return;
+    }
+    char buf[AWTRIX_KEY_MAX_LEN + 1];
+    if (request.contentLength > 0) {
+      if (readExactFromClient(client, (uint8_t *)buf, request.contentLength, READ_TIMEOUT_MS) != request.contentLength) {
+        sendError(400, client);
+        return;
+      }
+    }
+    buf[request.contentLength] = '\0';
+    String key(buf);
+    key.trim();
+
+    for (size_t i = 0; i < key.length(); i++) {
+      uint8_t c = (uint8_t)key.charAt(i);
+      if (c < 0x21 || c > 0x7e) {
+        sendError(400, client);
+        return;
+      }
+    }
+
+    if (key.length() == 0) {
+      if (sd.exists(AWTRIX_KEY_PATH)) {
+        sd.remove(AWTRIX_KEY_PATH);
+      }
+      sendAwtrixKeyResponse(client, "");
+      return;
+    }
+
+    FsFile file;
+    if (!file.open(AWTRIX_KEY_PATH, O_WRONLY | O_CREAT | O_TRUNC)) {
+      sendError(500, client);
+      return;
+    }
+    size_t expected = key.length();
+    size_t written = file.write((const uint8_t *)key.c_str(), expected);
+    file.close();
+    if (written != expected) {
+      sd.remove(AWTRIX_KEY_PATH);
+      sendError(500, client);
+      return;
+    }
+
+    sendAwtrixKeyResponse(client, key);
+    return;
+  }
+
+  sendError(400, client);
+}
+
 static void setBrightness(const String &valStr, WiFiClient &client) {
   uint8_t value = 0;
   if (!parseByteValue(valStr, value)) {
@@ -311,6 +424,10 @@ static void serveFile(const Request &request, WiFiClient &client) {
   }
 
   String filePath = request.path;
+  if (filePath.equalsIgnoreCase(AWTRIX_KEY_PATH)) {
+    sendError(404, client);
+    return;
+  }
   FsFile dataFile;
   if (!dataFile.open(filePath.c_str(), O_RDONLY)) {
     sendError(404, client);
@@ -392,6 +509,9 @@ static void handleRequest(const Request &request, WiFiClient &client) {
     return;
   } else if (request.path == "/status") {
     sendStatus(client);
+    return;
+  } else if (request.path == "/config/awtrix-key") {
+    handleAwtrixKey(request, client);
     return;
   } else if (request.path.startsWith("/play/")) {
     playAnimation(request.path.substring(6), client);
