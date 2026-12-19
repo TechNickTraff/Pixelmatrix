@@ -30,6 +30,7 @@ int status = WL_IDLE_STATUS;
 WiFiServer server(80);
 
 struct Request {
+  String method;
   String path;
   String query;
   String body;
@@ -320,11 +321,20 @@ void loop() {
   }
 }
 
-void sendError(int errorCode, WiFiClient &client) {
-  printHeader(client, errorCode, F("Error"), "");
+const __FlashStringHelper *httpStatusText(int code) {
+  switch (code) {
+    case 400: return F("Bad Request");
+    case 404: return F("Not Found");
+    case 500: return F("Internal Server Error");
+    default: return F("Error");
+  }
 }
 
-void saveFile(Request request, WiFiClient &client) {
+void sendError(int errorCode, WiFiClient &client) {
+  printHeader(client, errorCode, httpStatusText(errorCode), "", 0, nullptr);
+}
+
+void saveFile(const Request &request, WiFiClient &client) {
   JsonDocument filter;
   filter["id"] = true;
   JsonDocument doc;
@@ -359,7 +369,7 @@ void saveFile(Request request, WiFiClient &client) {
     dataFile.println(request.body);
     dataFile.close();
     saved = true;
-    printHeader(client, 200, F("OK"), "");
+    printHeader(client, 200, F("OK"), "", 0, "no-store");
   } else {
     sendError(500, client);
   }
@@ -372,19 +382,30 @@ void saveFile(Request request, WiFiClient &client) {
   }
 }
 
-void printHeader(WiFiClient &client, int code, String status, String type) {
+void printHeader(WiFiClient &client, int code, const __FlashStringHelper *status, const String &type, long contentLength, const char *cacheControl) {
   client.print(F("HTTP/1.1 "));
   client.print(code);
-  client.println(" " + status);
+  client.print(' ');
+  client.println(status);
   client.println(F("Access-Control-Allow-Origin: *"));
+  client.println(F("Access-Control-Allow-Methods: GET, POST, DELETE, OPTIONS"));
+  client.println(F("Connection: close"));
   if (type.length() > 0) {
-    client.print(F("Content-type: "));
+    client.print(F("Content-Type: "));
     client.println(type);
+  }
+  if (contentLength >= 0) {
+    client.print(F("Content-Length: "));
+    client.println(contentLength);
+  }
+  if (cacheControl != nullptr) {
+    client.print(F("Cache-Control: "));
+    client.println(cacheControl);
   }
   client.println();
 }
 
-void lsGallery(Request request, WiFiClient &client) {
+void lsGallery(const Request &request, WiFiClient &client) {
   File dir = SD.open(F("/gallery"));
   if (!dir) {
     sendError(500, client);
@@ -407,41 +428,87 @@ void lsGallery(Request request, WiFiClient &client) {
   }
   dir.close();
 
-  printHeader(client, 200, F("OK"), F("application/json"));
   doc.shrinkToFit();
   String json;
   serializeJson(doc, json);
-  client.println(json);
+  printHeader(client, 200, F("OK"), F("application/json"), (long)json.length(), "no-store");
+  client.print(json);
 }
 
-void deleteFile(Request request, WiFiClient &client) {
-  String path = "/gallery/";
-  path.concat(request.body);
-  SD.remove(path);
+bool parsePositiveId(const String &raw, int &outId) {
+  if (raw.length() == 0) {
+    return false;
+  }
+  for (unsigned int i = 0; i < raw.length(); i++) {
+    char c = raw.charAt(i);
+    if (c < '0' || c > '9') {
+      return false;
+    }
+  }
+  int val = raw.toInt();
+  if (val <= 0) {
+    return false;
+  }
+  outId = val;
+  return true;
 }
 
-void serveFile(Request request, WiFiClient &client) {
-  String dataType = "text/plain";
-  if (request.path.endsWith(".htm") || request.path.endsWith(".html")) {
-    dataType = "text/html";
-  } else if (request.path.endsWith(".css")) {
-    dataType = "text/css";
-  } else if (request.path.endsWith(".js") || request.path.endsWith(".mjs")) {
-    dataType = "application/javascript";
-  } else if (request.path.endsWith(".png")) {
-    dataType = "image/png";
-  } else if (request.path.endsWith(".gif")) {
-    dataType = "image/gif";
-  } else if (request.path.endsWith(".jpg")) {
-    dataType = "image/jpeg";
+void deleteFile(const String &idStr, WiFiClient &client) {
+  int id = 0;
+  if (!parsePositiveId(idStr, id)) {
+    sendError(400, client);
+    return;
   }
 
-  File dataFile = SD.open(request.path.c_str());
+  String path = String("/gallery/");
+  path.concat(id);
+
+  if (!SD.exists(path.c_str())) {
+    sendError(404, client);
+    return;
+  }
+
+  bool wasActive = (current_animation.file && current_animation.id == id);
+  if (wasActive) {
+    current_animation.file.close();
+    current_animation.id = 0;
+    current_animation.timing = 0;
+    current_animation.frame_amount = 0;
+    current_animation.currentFrameIndex = -1;
+  }
+
+  if (!SD.remove(path.c_str())) {
+    sendError(500, client);
+    return;
+  }
+
+  if (wasActive) {
+    gallery.rewindDirectory();
+    File nextFile = openNextGalleryFile();
+    if (nextFile) {
+      loadAnimation(nextFile);
+    } else {
+      FastLED.clear();
+      FastLED.show();
+    }
+  }
+
+  printHeader(client, 200, F("OK"), "", 0, "no-store");
+}
+
+void serveFile(const Request &request, WiFiClient &client) {
+  if (request.path.length() == 0 || !request.path.startsWith("/") ||
+      request.path.indexOf("..") != -1 || request.path.indexOf('\\') != -1) {
+    sendError(400, client);
+    return;
+  }
+
+  String filePath = request.path;
+  File dataFile = SD.open(filePath.c_str());
   if (dataFile && dataFile.isDirectory()) {
-    request.path += "/index.htm";
-    dataType = "text/html";
+    filePath += filePath.endsWith("/") ? "index.htm" : "/index.htm";
     dataFile.close();
-    dataFile = SD.open(request.path.c_str());
+    dataFile = SD.open(filePath.c_str());
   }
 
   if (!dataFile) {
@@ -449,30 +516,77 @@ void serveFile(Request request, WiFiClient &client) {
     return;
   }
 
+  String dataType = "text/plain";
+  bool isStaticAsset = false;
+  if (filePath.endsWith(".htm") || filePath.endsWith(".html")) {
+    dataType = "text/html";
+  } else if (filePath.endsWith(".css")) {
+    dataType = "text/css";
+    isStaticAsset = true;
+  } else if (filePath.endsWith(".js") || filePath.endsWith(".mjs")) {
+    dataType = "application/javascript";
+    isStaticAsset = true;
+  } else if (filePath.endsWith(".png")) {
+    dataType = "image/png";
+    isStaticAsset = true;
+  } else if (filePath.endsWith(".gif")) {
+    dataType = "image/gif";
+    isStaticAsset = true;
+  } else if (filePath.endsWith(".jpg")) {
+    dataType = "image/jpeg";
+    isStaticAsset = true;
+  }
+
   if (request.query.indexOf("download") >= 0) {
     dataType = "application/octet-stream";
   }
 
-  printHeader(client, 200, F("OK"), dataType);
+  const char *cacheControl = "no-cache";
+  if (filePath.startsWith("/gallery/")) {
+    cacheControl = "no-store";
+  } else if (isStaticAsset) {
+    cacheControl = "public, max-age=3600";
+  }
 
-  while (dataFile.available()) {
-    client.write(dataFile.read());
+  printHeader(client, 200, F("OK"), dataType, (long)dataFile.size(), cacheControl);
+
+  uint8_t buf[512];
+  while (dataFile.available() && client.connected()) {
+    int bytesRead = dataFile.read(buf, sizeof(buf));
+    if (bytesRead <= 0) {
+      break;
+    }
+    client.write(buf, (size_t)bytesRead);
   }
 
   dataFile.close();
 }
 
-void handleRequest(Request request, WiFiClient &client) {
+void handleRequest(const Request &request, WiFiClient &client) {
+  if (request.method == "OPTIONS") {
+    printHeader(client, 204, F("No Content"), "", 0, nullptr);
+    return;
+  }
+
+  if (request.path.length() == 0) {
+    sendError(400, client);
+    return;
+  }
+
   if (request.path == "/save") {
     saveFile(request, client);
     return;
   } else if (request.path == "/list") {
     lsGallery(request, client);
     return;
-  } else if (request.path == "/delete") {
-    // TODO handle delete
+  } else if (request.path.startsWith("/delete/")) {
+    deleteFile(request.path.substring(8), client);
+    return;
+  } else if (request.method == "DELETE" && request.path.startsWith("/gallery/")) {
+    deleteFile(request.path.substring(9), client);
     return;
   }
+
   serveFile(request, client);
 }
 
@@ -481,13 +595,14 @@ Request parseRequest(WiFiClient &client) {
   String req = client.readStringUntil('\r');
   client.readStringUntil('\n');
 
-  // Parse Path
+  // Parse Method and Path
   int addr_start = req.indexOf(' ');
   int addr_end = req.indexOf(' ', addr_start + 1);
   if (addr_start == -1 || addr_end == -1) {
     return request;
   }
 
+  request.method = req.substring(0, addr_start);
   String url = req.substring(addr_start + 1, addr_end);
   String query = "";
   int hasQuery = url.indexOf('?');
