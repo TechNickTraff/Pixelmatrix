@@ -112,7 +112,7 @@ static bool loadAnimation(File file) {
 }
 
 void displayInit() {
-  FastLED.addLeds<LED_TYPE, DATA_PIN, COLOR_ORDER>(leds, NUM_LEDS);
+  FastLED.addLeds<MATRIX_LED_TYPE, DATA_PIN, MATRIX_COLOR_ORDER>(leds, NUM_LEDS);
   FastLED.setBrightness(BRIGHTNESS);
   displayClear();
 }
