@@ -413,30 +413,46 @@ export function rgbaToMatrixFrame(rgba, srcWidth, srcHeight, cols = 16, rows = 1
 
   const fit = options && options.fit === "cover" ? "cover" : "contain";
   const sampling = options && options.sampling ? options.sampling : "auto";
+  let cropX = 0;
+  let cropY = 0;
+  let cropW = srcWidth;
+  let cropH = srcHeight;
+  if (
+    options &&
+    options.crop &&
+    Number(options.crop.width) > 0 &&
+    Number(options.crop.height) > 0
+  ) {
+    cropX = Math.max(0, Math.min(srcWidth - 1, Math.floor(Number(options.crop.x) || 0)));
+    cropY = Math.max(0, Math.min(srcHeight - 1, Math.floor(Number(options.crop.y) || 0)));
+    cropW = Math.max(1, Math.min(srcWidth - cropX, Math.round(Number(options.crop.width))));
+    cropH = Math.max(1, Math.min(srcHeight - cropY, Math.round(Number(options.crop.height))));
+  }
+
   const scale =
     fit === "cover"
-      ? Math.max(cols / srcWidth, rows / srcHeight)
-      : Math.min(cols / srcWidth, rows / srcHeight);
-  const drawWidth = srcWidth * scale;
-  const drawHeight = srcHeight * scale;
+      ? Math.max(cols / cropW, rows / cropH)
+      : Math.min(cols / cropW, rows / cropH);
+  const drawWidth = cropW * scale;
+  const drawHeight = cropH * scale;
   const offsetX = (cols - drawWidth) / 2;
   const offsetY = (rows - drawHeight) / 2;
   const useNearest =
-    sampling === "nearest" || (sampling !== "smooth" && srcWidth <= cols && srcHeight <= rows);
+    sampling === "nearest" || (sampling !== "smooth" && cropW <= cols && cropH <= rows);
 
   if (useNearest) {
     // Nearest-neighbor keeps small pixel art (e.g. 8x8 LaMetric icons) razor sharp.
     for (let y = 0; y < rows; y++) {
       const sy = Math.floor((y + 0.5 - offsetY) / scale);
-      if (sy < 0 || sy >= srcHeight) {
+      if (sy < 0 || sy >= cropH) {
         continue;
       }
       for (let x = 0; x < cols; x++) {
         const sx = Math.floor((x + 0.5 - offsetX) / scale);
-        if (sx < 0 || sx >= srcWidth) {
+        if (sx < 0 || sx >= cropW) {
           continue;
         }
-        const idx = (sy * srcWidth + sx) * 4;
+        const idx = ((cropY + sy) * srcWidth + (cropX + sx)) * 4;
         const alpha = rgba[idx + 3] / 255;
         const r = Math.round(rgba[idx] * alpha);
         const g = Math.round(rgba[idx + 1] * alpha);
@@ -450,13 +466,13 @@ export function rgbaToMatrixFrame(rgba, srcWidth, srcHeight, cols = 16, rows = 1
   // Box-average downsampling for smooth scaling.
   for (let y = 0; y < rows; y++) {
     const sy0 = Math.max(0, Math.floor((y - offsetY) / scale));
-    const sy1 = Math.min(srcHeight, Math.ceil((y + 1 - offsetY) / scale));
+    const sy1 = Math.min(cropH, Math.ceil((y + 1 - offsetY) / scale));
     if (sy0 >= sy1) {
       continue;
     }
     for (let x = 0; x < cols; x++) {
       const sx0 = Math.max(0, Math.floor((x - offsetX) / scale));
-      const sx1 = Math.min(srcWidth, Math.ceil((x + 1 - offsetX) / scale));
+      const sx1 = Math.min(cropW, Math.ceil((x + 1 - offsetX) / scale));
       if (sx0 >= sx1) {
         continue;
       }
@@ -466,7 +482,7 @@ export function rgbaToMatrixFrame(rgba, srcWidth, srcHeight, cols = 16, rows = 1
       let count = 0;
       for (let sy = sy0; sy < sy1; sy++) {
         for (let sx = sx0; sx < sx1; sx++) {
-          const idx = (sy * srcWidth + sx) * 4;
+          const idx = ((cropY + sy) * srcWidth + (cropX + sx)) * 4;
           const alpha = rgba[idx + 3] / 255;
           rSum += rgba[idx] * alpha;
           gSum += rgba[idx + 1] * alpha;

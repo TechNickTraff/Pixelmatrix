@@ -87,6 +87,7 @@
                     <label>Max frames
                         <input id="import-max-frames" type="number" min="1" max="255" value="255">
                     </label>
+                    <button id="import-crop" type="button" disabled title="Open interactive crop tool for the last imported file(s)">Crop...</button>
                     <button id="import-reapply" type="button" disabled title="Re-apply current fit/scale/max-frames options to the last imported file(s)">Re-apply</button>
                 </div>
                 <p id="import-status" class="import-status"></p>
@@ -99,6 +100,41 @@
                 <div id="lametric-results"></div>
             </div>
         </div>
+        <dialog id="crop-dialog" class="crop-dialog">
+            <h3 id="crop-title" class="crop-title">Crop Image</h3>
+            <p id="crop-subtitle" class="crop-subtitle"></p>
+            <div class="crop-workspace">
+                <div class="crop-pane">
+                    <span class="crop-pane-label">Source (drag square)</span>
+                    <canvas id="crop-source-canvas"></canvas>
+                </div>
+                <div class="crop-pane">
+                    <span class="crop-pane-label">16&times;16 Preview</span>
+                    <canvas id="crop-preview-canvas"></canvas>
+                </div>
+            </div>
+            <div class="crop-controls">
+                <label class="crop-size-label" for="crop-size">
+                    <span>Size</span>
+                    <input id="crop-size" type="range" min="20" max="100" value="100">
+                    <span id="crop-size-value">16&times;16 px</span>
+                </label>
+                <label class="crop-sampling-label" for="crop-sampling">
+                    <span>Scale</span>
+                    <select id="crop-sampling">
+                        <option value="auto">Auto</option>
+                        <option value="nearest">Pixel Art</option>
+                        <option value="smooth">Smooth</option>
+                    </select>
+                </label>
+                <button id="crop-center" type="button">Center</button>
+            </div>
+            <div class="crop-footer">
+                <button id="crop-cancel" type="button">Cancel</button>
+                <button id="crop-fit" type="button">Fit Entire Image</button>
+                <button id="crop-apply" type="button" class="primary-btn">Apply Crop</button>
+            </div>
+        </dialog>
         <script type="module" src="./main.mjs"></script>
     </body>
 </html>
