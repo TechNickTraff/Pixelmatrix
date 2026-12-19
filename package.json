@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "build": "rollup --config && cp ./web/index.html ./sd/index.htm && cp ./web/style.css ./sd/style.css",
-    "test": "node --test web/modules/PmxCodec.test.mjs"
+    "test": "node --test web/modules/*.test.mjs"
   },
   "devDependencies": {
     "@rollup/plugin-terser": "^1.1.0",

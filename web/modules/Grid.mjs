@@ -98,6 +98,7 @@ export class Grid {
         offCanvas.width = this.column_count;
         offCanvas.height = this.row_count;
         const offCtx = offCanvas.getContext("2d");
+        offCtx.imageSmoothingEnabled = img.width > this.column_count || img.height > this.row_count;
 
         offCtx.fillStyle = "#000000";
         offCtx.fillRect(0, 0, offCanvas.width, offCanvas.height);

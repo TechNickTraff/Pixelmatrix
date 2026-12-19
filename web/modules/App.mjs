@@ -3,6 +3,8 @@ import { Swatch } from "./Swatch.mjs";
 import { MouseTracker } from "./MTra.mjs";
 import { Gallery } from "./Gallery.mjs";
 import { encodePmx } from "./PmxCodec.mjs";
+import { isGif, decodeGif, rgbaToMatrixFrame } from "./GifDecoder.mjs";
+import { LaMetricImporter } from "./LaMetric.mjs";
 
 class App {
   instance = undefined;
@@ -31,6 +33,7 @@ class App {
       this.scheduleRender();
     });
     this.gallery = new Gallery(this);
+    this.lametric = new LaMetricImporter(this);
   }
 
   static getInstance(settings) {
@@ -65,10 +68,7 @@ class App {
   registerEventHandlers() {
     this.image_loader.addEventListener(
       "change",
-      (e) => {
-        this.stopPreview();
-        this.grid.importFromImage(e, () => this.scheduleRender());
-      },
+      (e) => this.handleLocalFileImport(e),
       false,
     );
     this.save_button.addEventListener("click", () => this.save());
@@ -242,6 +242,94 @@ class App {
     }
     this.frames[nextIndex].copyFrom(this.frames[this.activeFrameIndex]);
     this.setActiveFrame(nextIndex + 1);
+  }
+
+  async handleLocalFileImport(e) {
+    if (!e.target.files || !e.target.files.length) {
+      return;
+    }
+    const file = e.target.files[0];
+    this.stopPreview();
+
+    try {
+      const buffer = await file.arrayBuffer();
+      const bytes = new Uint8Array(buffer);
+      if (isGif(bytes)) {
+        const decoded = decodeGif(bytes);
+        const frames = decoded.frames.map((frame) =>
+          rgbaToMatrixFrame(
+            frame.rgba,
+            frame.width,
+            frame.height,
+            this.settings.column_count,
+            this.settings.row_count,
+          ),
+        );
+        const timing = Math.min(20000, Math.max(10, decoded.frames[0].delayMs || 100));
+        const baseName = file.name.replace(/\.[^.]+$/, "") || "GIF";
+        await this.importDecodedAnimation({ name: baseName, timing, frames });
+        e.target.value = "";
+        return;
+      }
+    } catch (err) {
+      console.error("Failed to decode GIF file:", err);
+      alert("Failed to decode GIF file");
+      e.target.value = "";
+      return;
+    }
+
+    this.grid.importFromImage(e, () => this.scheduleRender());
+  }
+
+  async importDecodedAnimation({ name, timing, frames }) {
+    if (!Array.isArray(frames) || frames.length === 0) {
+      return "empty";
+    }
+    const safeTiming = Math.min(20000, Math.max(10, parseInt(timing, 10) || 100));
+    const safeName = String(name || "Import").trim() || "Import";
+
+    if (frames.length > this.frames.length) {
+      const maxFrames = Math.min(frames.length, 255);
+      const saveDirectly = confirm(
+        `"${safeName}" has ${frames.length} frames (the editor holds ${this.frames.length}).\n\n` +
+          `OK = Save all ${maxFrames} frames directly to the matrix\n` +
+          `Cancel = Load the first ${this.frames.length} frames into the editor`,
+      );
+      if (saveDirectly) {
+        const trimmed = frames.slice(0, maxFrames);
+        const dump = {
+          id: this.gallery.getNextId(),
+          name: safeName,
+          timing: safeTiming,
+          frame_amount: trimmed.length,
+          data: trimmed,
+        };
+        const body = encodePmx(dump, this.settings.column_count, this.settings.row_count);
+        const response = await fetch(this.settings.api_endpoint + "/save", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/octet-stream",
+          },
+          body,
+        });
+        if (!response.ok) {
+          throw new Error(`Save failed (HTTP ${response.status})`);
+        }
+        await this.gallery.fetch();
+        await this.fetchStatus();
+        return "saved";
+      }
+    }
+
+    this.clear();
+    this.name_field.value = safeName;
+    this.timing_field.value = safeTiming;
+    const count = Math.min(frames.length, this.frames.length);
+    for (let i = 0; i < count; i++) {
+      this.frames[i].import(frames[i]);
+    }
+    this.setActiveFrame(1);
+    return "loaded";
   }
 
   async save() {
