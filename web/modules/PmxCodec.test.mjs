@@ -3,7 +3,14 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { encodePmx, decodePmx, PMX_HEADER_SIZE, PMX_NAME_MAX_BYTES } from "./PmxCodec.mjs";
+import {
+  encodePmx,
+  decodePmx,
+  isPmx,
+  sanitizePmxFilename,
+  PMX_HEADER_SIZE,
+  PMX_NAME_MAX_BYTES,
+} from "./PmxCodec.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const GALLERY_DIR = path.resolve(__dirname, "../../sd/gallery");
@@ -118,4 +125,26 @@ test("all sd/gallery binary files decode and re-encode byte-for-byte", () => {
     const reencoded = encodePmx(decoded, decoded.cols, decoded.rows);
     assert.deepEqual(reencoded, raw, `Roundtrip mismatch for gallery/${file}`);
   }
+});
+
+test("isPmx detects valid PMX1 headers only", () => {
+  const valid = encodePmx({
+    id: 1,
+    name: "Ok",
+    timing: 100,
+    data: [solidFrame("#000000")],
+  });
+  assert.equal(isPmx(valid), true);
+  assert.equal(isPmx(valid.buffer), true);
+  assert.equal(isPmx(valid.subarray(0, 10)), false);
+  assert.equal(isPmx(new TextEncoder().encode("GIF89a" + "0".repeat(50))), false);
+  assert.equal(isPmx(null), false);
+});
+
+test("sanitizePmxFilename produces safe .pmx filenames", () => {
+  assert.equal(sanitizePmxFilename("Herz", 4), "Herz.pmx");
+  assert.equal(sanitizePmxFilename("My Cool / Icon:*?\"<>|  ", 2), "My_Cool_Icon.pmx");
+  assert.equal(sanitizePmxFilename("already.PMX", 3), "already.pmx");
+  assert.equal(sanitizePmxFilename("   ...___   ", 9), "preset-9.pmx");
+  assert.equal(sanitizePmxFilename("", 5), "preset-5.pmx");
 });

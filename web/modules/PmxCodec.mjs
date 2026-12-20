@@ -31,6 +31,40 @@ function byteToHex(value) {
   return value.toString(16).padStart(2, "0");
 }
 
+function toBytes(input) {
+  if (input instanceof ArrayBuffer) {
+    return new Uint8Array(input);
+  }
+  if (ArrayBuffer.isView(input)) {
+    return new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
+  }
+  return null;
+}
+
+export function isPmx(input) {
+  const bytes = toBytes(input);
+  if (!bytes || bytes.byteLength < PMX_HEADER_SIZE) {
+    return false;
+  }
+  return (
+    bytes[0] === 0x50 && // 'P'
+    bytes[1] === 0x4d && // 'M'
+    bytes[2] === 0x58 && // 'X'
+    bytes[3] === 0x31 // '1'
+  );
+}
+
+export function sanitizePmxFilename(name, fallbackId = 1) {
+  let clean = String(name ?? "").trim();
+  clean = clean.replace(/\.pmx$/i, "");
+  clean = clean.replace(/[\\/:*?"<>|\x00-\x1f]+/g, "_");
+  clean = clean.replace(/[\s_]+/g, "_").replace(/^[._]+|[._]+$/g, "");
+  if (!clean) {
+    clean = `preset-${fallbackId}`;
+  }
+  return `${clean}.pmx`;
+}
+
 export function encodePmx(preset, cols = 16, rows = 16) {
   const id = Number(preset.id);
   const timing = Number(preset.timing);
@@ -86,12 +120,8 @@ export function encodePmx(preset, cols = 16, rows = 16) {
 }
 
 export function decodePmx(input, { allowPartial = false } = {}) {
-  let bytes;
-  if (input instanceof ArrayBuffer) {
-    bytes = new Uint8Array(input);
-  } else if (ArrayBuffer.isView(input)) {
-    bytes = new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
-  } else {
+  const bytes = toBytes(input);
+  if (!bytes) {
     throw new Error("Expected ArrayBuffer or TypedArray");
   }
 

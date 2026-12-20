@@ -339,6 +339,20 @@ button:disabled {
     margin-bottom: 10px;
 }
 
+.gallery-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 0 10px 6px;
+}
+
+.gallery-toolbar button {
+    margin-right: 0;
+    padding: 6px 10px;
+    border-width: 3px;
+    font-size: 0.85rem;
+}
+
 #gallery {
     display: flex;
     flex-wrap: wrap;
@@ -392,6 +406,21 @@ button:disabled {
 
 .play:hover {
     background-color: #3197EE;
+    color: white;
+}
+
+.download {
+    width: 20px;
+    height: 20px;
+    color: #198754;
+    border-radius: 8px;
+    padding: 2px;
+    cursor: pointer;
+    transition: all 250ms ease;
+}
+
+.download:hover {
+    background-color: #198754;
     color: white;
 }
 
