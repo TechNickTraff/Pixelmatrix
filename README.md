@@ -4,8 +4,8 @@ Code, PCB and 3D Printing files for the TechNickTräff Pixelmatrix.
 ## Project Structure
 - `Pixelmatrix.ino` & `src/` — Arduino firmware (`config.h`, `pmx.h/.cpp`, `storage.h/.cpp`, `display.h/.cpp`, `webserver.h/.cpp`)
 - `web/` — Web editor source (HTML, CSS, ES modules, unit tests)
-- `sd/` — Ready-to-copy SD card contents (`index.htm`, `style.css`, minified `main.mjs`, `gallery/` in `PMX1` format)
-- `tools/` — Helper scripts (`check_gallery.py`, `png2pmx.py`, `json2pmx.py`) and sample frames (`tools/examples/`)
+- `sd/` — Ready-to-copy SD card contents (`index.htm`, `style.css`, minified `main.mjs`, pre-compressed `.gz` assets, `gallery/` in `PMX1` format)
+- `tools/` — Helper scripts (`build_web.mjs`, `check_gallery.py`, `png2pmx.py`, `json2pmx.py`, `generate_examples.py`) and sample frames (`tools/examples/`)
 - `resources/` — KiCad PCB, Gerber, Fusion 360, and 3D print files
 
 ## TODOs
@@ -22,6 +22,60 @@ Code, PCB and 3D Printing files for the TechNickTräff Pixelmatrix.
 4. Use the Serial Monitor in the Arduino IDE (Under Tools->Serial Monitor) or Arduino CLI to connect to the LED Matrix to retrieve the current IP Address.
 5. Using your Webbrowser navigate to the IP Address (http only) and change the Settings as you like them.
 6. If you have a somewhat smart router it might be beneficial to add a static DHCP lease so the Matrix always has the same ip.
+
+## HTTP API
+
+The Pixelmatrix exposes a lightweight HTTP API on port `80` (plain HTTP, no authentication). You can trigger animations directly from a browser address bar, webhooks, iOS Shortcuts, or smart-home systems such as Home Assistant.
+
+### Endpoints
+
+| Method(s) | Path | Description | Response |
+| --- | --- | --- | --- |
+| `GET` / `POST` | `/play/<id>` | Immediately switches playback to gallery animation `<id>` (positive integer). | `200 OK` JSON: `{"activeId":<id>,"brightness":<0-255>}` (`400` invalid ID, `404` not found) |
+| `GET` / `POST` | `/brightness/<0-255>` | Sets LED brightness (`0` turns the matrix off and pauses SD reads; `255` is full brightness). | `200 OK` JSON: `{"activeId":<id>,"brightness":<0-255>}` |
+| `GET` / `POST` | `/brightness?value=<0-255>` | Same as `/brightness/<0-255>`, using a query parameter. | `200 OK` JSON: `{"activeId":<id>,"brightness":<0-255>}` |
+| `GET` | `/status` | Returns current active animation ID (`0` if none) and brightness. | `200 OK` JSON: `{"activeId":<id>,"brightness":<0-255>}` |
+| `GET` | `/list` | Lists all numeric gallery IDs stored in `/gallery/`. | `200 OK` JSON: `{"files":["1","2",...]}` |
+| `GET` | `/gallery/<id>` | Downloads the raw `PMX1` binary file for `<id>`. Append `?thumb=1` to receive only the 48-byte header + frame 0 (`816` bytes) for fast previews. | `200 OK` `application/octet-stream` |
+| `POST` | `/save` | Streams a raw `PMX1` binary file (`48` B to `195,888` B) to `/gallery/<id>` (ID is read from the `PMX1` header). | `200 OK` (`400` invalid payload, `500` SD write error) |
+| `DELETE` (or `GET`/`POST`) | `/delete/<id>` | Deletes preset `<id>` from `/gallery/`. | `200 OK` (`400` invalid ID, `404` not found) |
+| `DELETE` | `/gallery/<id>` | Deletes preset `<id>` from `/gallery/`. | `200 OK` (`400` invalid ID, `404` not found) |
+| `GET` / `POST` / `DELETE` | `/config/awtrix-key` | Reads, saves (`text/plain`, max 256 printable ASCII bytes), or clears the AWTRIX Hub connection key stored on the SD card (`/awtrix.key`). Direct static downloads of `/awtrix.key` are blocked (`404`). | `200 OK` JSON: `{"key":"<key>"}` (`Cache-Control: no-store`) |
+
+### Examples
+
+Replace `192.168.1.41` with your Pixelmatrix's IP address:
+
+```bash
+# Play animation with ID 1 (also works directly in a browser)
+curl http://192.168.1.41/play/1
+
+# Set brightness to ~50% or turn the matrix off (0)
+curl http://192.168.1.41/brightness/128
+curl http://192.168.1.41/brightness/0
+
+# Query current status and available gallery IDs
+curl http://192.168.1.41/status
+curl http://192.168.1.41/list
+
+# Download or upload a PMX1 file
+curl -o herz.pmx http://192.168.1.41/gallery/4
+curl -X POST --data-binary @herz.pmx \
+  -H "Content-Type: application/octet-stream" \
+  http://192.168.1.41/save
+```
+
+### Home Assistant Example
+
+```yaml
+rest_command:
+  pixelmatrix_play:
+    url: "http://192.168.1.41/play/{{ id }}"
+    method: post
+  pixelmatrix_brightness:
+    url: "http://192.168.1.41/brightness/{{ value }}"
+    method: post
+```
 
 ## Build Web
 As the Arduino is quite slow it is beneficial to minify the JavaScript.
