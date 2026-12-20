@@ -1,5 +1,22 @@
 import { Grid } from "./Grid.mjs";
-import { decodePmx } from "./PmxCodec.mjs";
+import {
+  encodePmx,
+  decodePmx,
+  isPmx,
+  sanitizePmxFilename,
+} from "./PmxCodec.mjs";
+
+function triggerBinaryDownload(bytes, filename) {
+  const blob = new Blob([bytes], { type: "application/octet-stream" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
 export class Gallery {
   elements = [];
@@ -12,6 +29,31 @@ export class Gallery {
 
   registerNodes() {
     this.gallery = document.querySelector("#gallery");
+    this.uploadBtn = document.querySelector("#pmx-upload-btn");
+    this.uploadInput = document.querySelector("#pmx-upload");
+    this.downloadCurrentBtn = document.querySelector("#pmx-download-current");
+    this.statusEl = document.querySelector("#pmx-status");
+
+    if (this.uploadBtn && this.uploadInput) {
+      this.uploadBtn.addEventListener("click", () => this.uploadInput.click());
+      this.uploadInput.addEventListener("change", (e) => {
+        const files = e.target.files ? Array.from(e.target.files) : [];
+        e.target.value = "";
+        if (files.length > 0) {
+          this.uploadPmxFiles(files);
+        }
+      });
+    }
+
+    if (this.downloadCurrentBtn) {
+      this.downloadCurrentBtn.addEventListener("click", () => this.downloadCurrentEditor());
+    }
+  }
+
+  setStatus(message) {
+    if (this.statusEl) {
+      this.statusEl.textContent = message;
+    }
   }
 
   setActiveId(id) {
@@ -79,6 +121,29 @@ export class Gallery {
     return svg;
   }
 
+  createDownloadIcon() {
+    const svgNS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(svgNS, "svg");
+    svg.setAttribute("class", "download");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke-width", "1.8");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("role", "button");
+    svg.setAttribute("aria-label", "Download .pmx");
+    const title = document.createElementNS(svgNS, "title");
+    title.textContent = "Download .pmx";
+    svg.appendChild(title);
+
+    const path = document.createElementNS(svgNS, "path");
+    path.setAttribute("stroke", "currentColor");
+    path.setAttribute("stroke-linecap", "round");
+    path.setAttribute("stroke-linejoin", "round");
+    path.setAttribute("d", "M12 4v11m0 0-4-4m4 4 4-4M5 19h14");
+    svg.appendChild(path);
+
+    return svg;
+  }
+
   createDeleteIcon() {
     const svgNS = "http://www.w3.org/2000/svg";
     const svg = document.createElementNS(svgNS, "svg");
@@ -129,6 +194,12 @@ export class Gallery {
         this.play(element);
       });
 
+      const downloadBtn = this.createDownloadIcon();
+      downloadBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this.download(element);
+      });
+
       const deleteBtn = this.createDeleteIcon();
       deleteBtn.addEventListener("click", (e) => {
         e.stopPropagation();
@@ -136,6 +207,7 @@ export class Gallery {
       });
 
       actions.appendChild(playBtn);
+      actions.appendChild(downloadBtn);
       actions.appendChild(deleteBtn);
 
       titleBar.appendChild(heading);
@@ -206,6 +278,129 @@ export class Gallery {
     } catch (err) {
       console.error("Play request failed:", err);
       alert("Failed to start playback");
+    }
+  }
+
+  async download(element) {
+    const label = element.name || String(element.id);
+    this.setStatus(`Downloading "${label}"...`);
+    try {
+      let bytes;
+      if (element.data.length < element.frame_amount) {
+        const response = await fetch(this.app.settings.api_endpoint + "/gallery/" + element.id);
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}`);
+        }
+        bytes = new Uint8Array(await response.arrayBuffer());
+      } else {
+        bytes = encodePmx(
+          element,
+          this.app.settings.column_count,
+          this.app.settings.row_count,
+        );
+      }
+      const filename = sanitizePmxFilename(element.name, element.id);
+      triggerBinaryDownload(bytes, filename);
+      this.setStatus(`Downloaded "${filename}".`);
+    } catch (err) {
+      console.error(`Failed to download gallery entry ${element.id}:`, err);
+      this.setStatus(`Download failed for "${label}": ${err.message}`);
+    }
+  }
+
+  downloadCurrentEditor() {
+    const dump = this.app.export();
+    if (dump.data.length === 0) {
+      alert("At least one Frame has to contain data");
+      return;
+    }
+    if (Number.isNaN(dump.timing) || dump.timing < 10 || dump.timing > 20000) {
+      alert("Please choose a timing between 10 and 20000");
+      return;
+    }
+
+    const safeName = dump.name.trim() || "Pixelmatrix";
+    try {
+      const bytes = encodePmx(
+        { ...dump, name: safeName },
+        this.app.settings.column_count,
+        this.app.settings.row_count,
+      );
+      const filename = sanitizePmxFilename(safeName, dump.id);
+      triggerBinaryDownload(bytes, filename);
+      this.setStatus(`Downloaded "${filename}".`);
+    } catch (err) {
+      console.error("Failed to export current animation:", err);
+      this.setStatus(`Export failed: ${err.message}`);
+    }
+  }
+
+  async uploadPmxFiles(files) {
+    if (!files || files.length === 0) {
+      return;
+    }
+    if (this.uploadBtn) {
+      this.uploadBtn.disabled = true;
+    }
+
+    const uploadedNames = [];
+    const errors = [];
+    let nextId = this.getNextId();
+
+    try {
+      for (const file of files) {
+        try {
+          const bytes = new Uint8Array(await file.arrayBuffer());
+          if (!isPmx(bytes)) {
+            throw new Error("not a valid PMX1 file");
+          }
+          const preset = decodePmx(bytes);
+          const name = preset.name.trim() || file.name.replace(/\.pmx$/i, "") || `Preset ${nextId}`;
+          const body = encodePmx(
+            {
+              id: nextId,
+              name,
+              timing: Math.min(20000, Math.max(10, preset.timing)),
+              data: preset.data,
+            },
+            this.app.settings.column_count,
+            this.app.settings.row_count,
+          );
+          const response = await fetch(this.app.settings.api_endpoint + "/save", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/octet-stream",
+            },
+            body,
+          });
+          if (!response.ok) {
+            throw new Error(`HTTP ${response.status}`);
+          }
+          uploadedNames.push(name);
+          nextId++;
+        } catch (err) {
+          console.error(`Failed to upload ${file.name}:`, err);
+          errors.push(`${file.name} (${err.message})`);
+        }
+      }
+
+      if (uploadedNames.length > 0) {
+        await this.fetch();
+        await this.app.fetchStatus();
+      }
+
+      const parts = [];
+      if (uploadedNames.length > 0) {
+        parts.push(`Uploaded ${uploadedNames.length} preset(s): ${uploadedNames.join(", ")}`);
+      }
+      if (errors.length > 0) {
+        parts.push(`Failed: ${errors.join(", ")}`);
+      }
+      this.setStatus(parts.join(" · ") + (parts.length > 0 ? "." : ""));
+    } finally {
+      if (this.uploadBtn) {
+        this.uploadBtn.disabled = false;
+      }
     }
   }
 

@@ -2,7 +2,7 @@ import { Grid } from "./Grid.mjs";
 import { Swatch } from "./Swatch.mjs";
 import { MouseTracker } from "./MTra.mjs";
 import { Gallery } from "./Gallery.mjs";
-import { encodePmx } from "./PmxCodec.mjs";
+import { encodePmx, decodePmx, isPmx } from "./PmxCodec.mjs";
 import { estimateGifTiming } from "./GifDecoder.mjs";
 import {
   decodeImageBytesToFrames,
@@ -485,6 +485,18 @@ class App {
     this.setImportStatus(`Decoding ${files.length} file(s)...`);
 
     try {
+      if (files.length === 1) {
+        const firstBytes = new Uint8Array(await files[0].arrayBuffer());
+        if (isPmx(firstBytes)) {
+          const preset = decodePmx(firstBytes);
+          this.import({ ...preset, id: undefined });
+          this.setImportStatus(
+            `Loaded "${preset.name}" (${preset.frame_amount} frame(s), ${preset.timing} ms) into editor.`,
+          );
+          return;
+        }
+      }
+
       for (const file of files) {
         const buffer = await file.arrayBuffer();
         const bytes = new Uint8Array(buffer);

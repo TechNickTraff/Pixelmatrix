@@ -4,7 +4,7 @@
         <title>Pixel Art</title>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-        <link rel="stylesheet" href="./style.css?v=2c9fb647" />
+        <link rel="stylesheet" href="./style.css?v=27c97189" />
     </head>
     <body>
         <div id="app">
@@ -58,11 +58,17 @@
             </div>
             <div class="container">
                 <h4>Presets</h4>
+                <div class="gallery-toolbar">
+                    <button id="pmx-upload-btn" type="button" title="Upload one or more .pmx files directly to the matrix gallery">&#8593; Upload .pmx</button>
+                    <input type="file" id="pmx-upload" accept=".pmx,application/octet-stream" multiple hidden />
+                    <button id="pmx-download-current" type="button" title="Download the current editor animation as a .pmx file">&#8595; Download Editor (.pmx)</button>
+                </div>
+                <p id="pmx-status" class="import-status"></p>
                 <div id="gallery"></div>
                 <h4>Import Image / GIF</h4>
                 <div id="import-dropzone" class="import-dropzone">
-                    <label for="image-load" class="import-label">Drop GIF or image(s) here, or browse:</label>
-                    <input type="file" id="image-load" name="image-load" accept="image/*" multiple />
+                    <label for="image-load" class="import-label">Drop GIF, image(s) or .pmx here, or browse:</label>
+                    <input type="file" id="image-load" name="image-load" accept="image/*,.pmx" multiple />
                 </div>
                 <div class="import-options">
                     <label>Mode
@@ -158,6 +164,6 @@
                 <button id="crop-apply" type="button" class="primary-btn">Apply Crop</button>
             </div>
         </dialog>
-        <script type="module" src="./main.mjs?v=5243b05d"></script>
+        <script type="module" src="./main.mjs?v=7528f7fd"></script>
     </body>
 </html>
