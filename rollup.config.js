@@ -6,5 +6,5 @@ export default {
     file: 'sd/main.mjs',
     format: 'iife',
   },
-  plugins: [terser()],
+  plugins: [terser({ compress: { passes: 2 }, mangle: { toplevel: true } })],
 };

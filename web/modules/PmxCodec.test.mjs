@@ -65,6 +65,26 @@ test("decodePmx rejects invalid magic and mismatched length", () => {
   assert.throws(() => decodePmx(truncated), /Invalid PMX length/);
 });
 
+test("decodePmx allowPartial decodes thumbnail frame while preserving frame_amount", () => {
+  const full = encodePmx({
+    id: 7,
+    name: "Anim",
+    timing: 120,
+    data: [solidFrame("#ff0000"), solidFrame("#00ff00"), solidFrame("#0000ff")],
+  });
+
+  const thumbSlice = full.subarray(0, PMX_HEADER_SIZE + 256 * 3);
+  const thumb = decodePmx(thumbSlice, { allowPartial: true });
+  assert.equal(thumb.id, 7);
+  assert.equal(thumb.name, "Anim");
+  assert.equal(thumb.frame_amount, 3);
+  assert.equal(thumb.data.length, 1);
+  assert.deepEqual(thumb.data[0], solidFrame("#ff0000"));
+
+  assert.throws(() => decodePmx(full.subarray(0, PMX_HEADER_SIZE + 10), { allowPartial: true }), /Invalid partial PMX length/);
+  assert.throws(() => decodePmx(full.subarray(0, PMX_HEADER_SIZE + 256 * 3 + 5), { allowPartial: true }), /Invalid partial PMX length/);
+});
+
 test("all sd/gallery binary files decode and re-encode byte-for-byte", () => {
   const expected = new Map([
     ["1", { id: 1, name: "Baum", timing: 1000, frames: 1, size: 816 }],

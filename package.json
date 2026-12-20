@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "build": "rollup --config && cp ./web/index.html ./sd/index.htm && cp ./web/style.css ./sd/style.css",
+    "build": "rollup --config && node tools/build_web.mjs",
     "test": "node --test web/modules/*.test.mjs"
   },
   "devDependencies": {
