@@ -14,6 +14,9 @@ struct Animation {
 static CRGB leds[NUM_LEDS];
 static Animation currentAnimation;
 static uint8_t currentBrightness = BRIGHTNESS;
+static bool liveModeActive = false;
+static unsigned long liveStartMs = 0;
+static unsigned long liveTtlMs = 0;
 
 static uint16_t findNextGalleryId(uint16_t afterId) {
   FsFile dir;
@@ -150,6 +153,13 @@ bool displayInitGallery() {
 }
 
 void displayUpdate() {
+  if (liveModeActive) {
+    if (liveTtlMs > 0 && (millis() - liveStartMs) >= liveTtlMs) {
+      displayStopLive();
+    }
+    return;
+  }
+
   if (currentBrightness == 0 || currentAnimation.frameAmount <= 1 || !currentAnimation.file.isOpen()) {
     return;
   }
@@ -214,6 +224,8 @@ bool displayLoadById(uint16_t id) {
   probe.close();
 
   displayReleaseActive();
+  liveModeActive = false;
+  liveTtlMs = 0;
   if (!currentAnimation.file.open(path.c_str(), O_RDONLY)) {
     Serial.println(F("Failed to reopen PMX1 animation file"));
     return false;
@@ -251,12 +263,59 @@ void displaySetBrightness(uint8_t value) {
   currentBrightness = value;
   FastLED.setBrightness(currentBrightness);
 
-  if (wakingUp && currentAnimation.file.isOpen()) {
+  if (wakingUp && !liveModeActive && currentAnimation.file.isOpen()) {
     int idx = (currentAnimation.currentFrameIndex >= 0) ? currentAnimation.currentFrameIndex : 0;
     loadFrame(idx);
     return;
   }
   FastLED.show();
+}
+
+void displayShowLiveFrame(const uint8_t rgb[PMX_FRAME_BYTES], unsigned long ttlSeconds) {
+  for (int row = 0; row < ROWS; row++) {
+    int rowOffset = row * COLS;
+    for (int col = 0; col < COLS; col++) {
+      int ledCol = (row % 2 == 0) ? col : (COLS - col - 1);
+      int idx = (rowOffset + col) * 3;
+      leds[rowOffset + ledCol] = CRGB(rgb[idx], rgb[idx + 1], rgb[idx + 2]);
+    }
+  }
+
+  liveModeActive = true;
+  liveStartMs = millis();
+  if (ttlSeconds > 0) {
+    unsigned long capped = (ttlSeconds > 86400UL) ? 86400UL : ttlSeconds;
+    liveTtlMs = capped * 1000UL;
+  } else {
+    liveTtlMs = 0UL;
+  }
+
+  FastLED.show();
+}
+
+void displayStopLive() {
+  if (!liveModeActive) {
+    return;
+  }
+  liveModeActive = false;
+  liveTtlMs = 0UL;
+
+  if (currentAnimation.file.isOpen()) {
+    if (currentBrightness > 0) {
+      int idx = currentAnimation.currentFrameIndex;
+      if (idx < 0 || idx >= currentAnimation.frameAmount) {
+        idx = 0;
+      }
+      currentAnimation.currentFrameIndex = idx;
+      loadFrame(idx);
+    } else {
+      displayClear();
+    }
+  }
+}
+
+bool displayIsLive() {
+  return liveModeActive;
 }
 
 static const uint16_t WIFI_LAYER_0[ROWS] = {

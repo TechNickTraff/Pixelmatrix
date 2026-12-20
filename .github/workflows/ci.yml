@@ -113,4 +113,4 @@ jobs:
       - name: Validate gallery files and Python tools
         run: |
           python3 tools/check_gallery.py
-          python3 -m py_compile tools/check_gallery.py tools/json2pmx.py tools/png2pmx.py
+          python3 -m py_compile tools/check_gallery.py tools/json2pmx.py tools/png2pmx.py tools/ha_cover_push.py

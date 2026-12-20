@@ -251,6 +251,8 @@ static void sendStatus(WiFiClient &client) {
   json += displayHasActiveAnimation() ? displayActiveId() : 0;
   json += ",\"brightness\":";
   json += displayGetBrightness();
+  json += ",\"live\":";
+  json += displayIsLive() ? "true" : "false";
   json += "}";
   printHeader(client, 200, F("OK"), F("application/json"), (long)json.length(), "no-store");
   client.print(json);
@@ -390,6 +392,53 @@ static void handleAwtrixKey(const Request &request, WiFiClient &client) {
   }
 
   sendError(400, client);
+}
+
+static bool parseUnsignedLong(const String &str, unsigned long &outValue) {
+  if (str.length() == 0) {
+    return false;
+  }
+  unsigned long acc = 0;
+  for (size_t i = 0; i < str.length(); i++) {
+    char c = str.charAt(i);
+    if (c < '0' || c > '9') {
+      return false;
+    }
+    unsigned long digit = (unsigned long)(c - '0');
+    if (acc > (0xFFFFFFFFUL - digit) / 10UL) {
+      return false;
+    }
+    acc = acc * 10UL + digit;
+  }
+  outValue = acc;
+  return true;
+}
+
+static bool extractQueryParam(const String &query, const String &key, String &outValue);
+
+static void handleLiveFrame(const Request &request, WiFiClient &client) {
+  if (request.method != "POST" || request.contentLength != PMX_FRAME_BYTES) {
+    sendError(400, client);
+    return;
+  }
+
+  unsigned long ttlSeconds = 0;
+  String ttlStr;
+  if (extractQueryParam(request.query, "ttl", ttlStr)) {
+    if (!parseUnsignedLong(ttlStr, ttlSeconds) || ttlSeconds > 86400UL) {
+      sendError(400, client);
+      return;
+    }
+  }
+
+  uint8_t frameBuf[PMX_FRAME_BYTES];
+  if (readExactFromClient(client, frameBuf, PMX_FRAME_BYTES, READ_TIMEOUT_MS) != PMX_FRAME_BYTES) {
+    sendError(400, client);
+    return;
+  }
+
+  displayShowLiveFrame(frameBuf, ttlSeconds);
+  sendStatus(client);
 }
 
 static void setBrightness(const String &valStr, WiFiClient &client) {
@@ -540,6 +589,18 @@ static void handleRequest(const Request &request, WiFiClient &client) {
     lsGallery(client);
     return;
   } else if (request.path == "/status") {
+    sendStatus(client);
+    return;
+  } else if (request.path == "/live") {
+    if (request.method == "DELETE") {
+      displayStopLive();
+      sendStatus(client);
+      return;
+    }
+    handleLiveFrame(request, client);
+    return;
+  } else if (request.path == "/live/stop") {
+    displayStopLive();
     sendStatus(client);
     return;
   } else if (request.path == "/config/awtrix-key") {
