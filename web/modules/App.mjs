@@ -3,19 +3,16 @@ import { Swatch } from "./Swatch.mjs";
 import { MouseTracker } from "./MTra.mjs";
 import { Gallery } from "./Gallery.mjs";
 import { encodePmx } from "./PmxCodec.mjs";
+import { estimateGifTiming } from "./GifDecoder.mjs";
 import {
-  isGif,
-  decodeGif,
-  rgbaToMatrixFrame,
-  estimateGifTiming,
-  sampleFrames,
-} from "./GifDecoder.mjs";
+  decodeImageBytesToFrames,
+  convertRgbaFramesToMatrix,
+} from "./MediaImport.mjs";
 import { LaMetricImporter } from "./LaMetric.mjs";
 import { AwtrixImporter } from "./Awtrix.mjs";
 import { CropModal } from "./CropModal.mjs";
 
 const MAX_FRAMES = 255;
-const MAX_DECODE_DIM = 512;
 
 function sortFilesNaturally(fileList) {
   return Array.from(fileList).sort((a, b) =>
@@ -474,43 +471,6 @@ class App {
     await this.importFiles(files);
   }
 
-  decodeStaticImageToRgba(file) {
-    return new Promise((resolve, reject) => {
-      const url = URL.createObjectURL(file);
-      const img = new Image();
-      img.onload = () => {
-        try {
-          let width = img.naturalWidth || img.width;
-          let height = img.naturalHeight || img.height;
-          if (width <= 0 || height <= 0) {
-            throw new Error(`Invalid image dimensions in "${file.name}"`);
-          }
-          if (width > MAX_DECODE_DIM || height > MAX_DECODE_DIM) {
-            const scale = Math.min(MAX_DECODE_DIM / width, MAX_DECODE_DIM / height);
-            width = Math.max(1, Math.round(width * scale));
-            height = Math.max(1, Math.round(height * scale));
-          }
-          const offCanvas = document.createElement("canvas");
-          offCanvas.width = width;
-          offCanvas.height = height;
-          const offCtx = offCanvas.getContext("2d");
-          offCtx.drawImage(img, 0, 0, width, height);
-          const rgba = offCtx.getImageData(0, 0, width, height).data;
-          resolve({ rgba, width, height });
-        } catch (err) {
-          reject(err);
-        } finally {
-          URL.revokeObjectURL(url);
-        }
-      };
-      img.onerror = () => {
-        URL.revokeObjectURL(url);
-        reject(new Error(`Failed to decode image "${file.name}"`));
-      };
-      img.src = url;
-    });
-  }
-
   async importFiles(files, overrides = {}) {
     if (!files || files.length === 0) {
       return;
@@ -520,7 +480,7 @@ class App {
     const cols = this.settings.column_count;
     const rows = this.settings.row_count;
     const decodedFrames = [];
-    const delayEntries = [];
+    let hasGifTiming = false;
 
     this.setImportStatus(`Decoding ${files.length} file(s)...`);
 
@@ -528,20 +488,10 @@ class App {
       for (const file of files) {
         const buffer = await file.arrayBuffer();
         const bytes = new Uint8Array(buffer);
-        if (isGif(bytes)) {
-          const decoded = decodeGif(bytes);
-          for (const frame of decoded.frames) {
-            decodedFrames.push({
-              rgba: frame.rgba,
-              width: frame.width,
-              height: frame.height,
-              delayMs: frame.delayMs,
-            });
-            delayEntries.push({ delayMs: frame.delayMs });
-          }
-        } else {
-          const imgFrame = await this.decodeStaticImageToRgba(file);
-          decodedFrames.push({ ...imgFrame, delayMs: 0 });
+        const decoded = await decodeImageBytesToFrames(bytes, file.type || "image/png");
+        decodedFrames.push(...decoded.frames);
+        if (decoded.hasGifTiming) {
+          hasGifTiming = true;
         }
       }
     } catch (err) {
@@ -558,8 +508,7 @@ class App {
 
     const baseName = files[0].name.replace(/\.[^.]+$/, "") || "Import";
     const first = decodedFrames[0];
-    const hasGifTiming = delayEntries.length > 0;
-    const previewTiming = hasGifTiming ? estimateGifTiming(delayEntries) : 100;
+    const previewTiming = hasGifTiming ? estimateGifTiming(decodedFrames) : 100;
     const sameCropDims =
       this.lastImportCrop &&
       this.lastImportCropSize &&
@@ -610,27 +559,25 @@ class App {
       this.lastImportCropSize = null;
     }
 
-    const rawFrames = decodedFrames.map((frame) =>
-      rgbaToMatrixFrame(frame.rgba, frame.width, frame.height, cols, rows, {
-        fit: opts.fit,
-        sampling: opts.sampling,
-        crop:
-          activeCrop && frame.width === first.width && frame.height === first.height
-            ? activeCrop
-            : null,
-      }),
+    const fallbackTiming = Math.min(
+      20000,
+      Math.max(10, parseInt(this.timing_field.value, 10) || 100),
     );
-
-    const sampled = sampleFrames(rawFrames, opts.maxFrames);
-    const baseTiming = hasGifTiming
-      ? previewTiming
-      : Math.min(20000, Math.max(10, parseInt(this.timing_field.value, 10) || 100));
-    const timing = Math.min(20000, Math.max(10, Math.round(baseTiming * sampled.scale)));
+    const converted = convertRgbaFramesToMatrix(decodedFrames, {
+      cols,
+      rows,
+      fit: opts.fit,
+      sampling: opts.sampling,
+      crop: activeCrop,
+      maxFrames: opts.maxFrames,
+      hasGifTiming,
+      fallbackTiming,
+    });
 
     const result = await this.importDecodedAnimation({
       name: baseName,
-      timing: opts.mode === "append" && !hasGifTiming ? this.timing_field.value : timing,
-      frames: sampled.frames,
+      timing: opts.mode === "append" && !hasGifTiming ? this.timing_field.value : converted.timing,
+      frames: converted.frames,
       mode: opts.mode,
     });
 
@@ -651,8 +598,8 @@ class App {
     if (activeCrop) {
       parts.push(`cropped ${activeCrop.width}×${activeCrop.height}`);
     }
-    if (rawFrames.length > sampled.frames.length) {
-      parts.push(`sampled from ${rawFrames.length}`);
+    if (converted.originalCount > converted.frames.length) {
+      parts.push(`sampled from ${converted.originalCount}`);
     }
     if (result.dropped > 0) {
       parts.push(`${result.dropped} skipped (255 frame limit)`);

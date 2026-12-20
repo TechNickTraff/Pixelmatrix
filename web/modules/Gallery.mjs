@@ -39,12 +39,14 @@ export class Gallery {
       const nextElements = [];
       for (const file of files) {
         try {
-          const detailResponse = await fetch(this.app.settings.api_endpoint + "/gallery/" + file);
+          const detailResponse = await fetch(
+            this.app.settings.api_endpoint + "/gallery/" + file + "?thumb=1",
+          );
           if (!detailResponse.ok) {
             throw new Error(`Response status: ${detailResponse.status}`);
           }
           const buffer = await detailResponse.arrayBuffer();
-          const preset = decodePmx(buffer);
+          const preset = decodePmx(buffer, { allowPartial: true });
           nextElements.push(preset);
         } catch (err) {
           console.error(`Failed to load gallery entry ${file}:`, err);
@@ -162,7 +164,27 @@ export class Gallery {
     }
   }
 
-  import(element) {
+  async import(element) {
+    if (element.data.length < element.frame_amount) {
+      try {
+        const response = await fetch(this.app.settings.api_endpoint + "/gallery/" + element.id);
+        if (!response.ok) {
+          throw new Error(`Response status: ${response.status}`);
+        }
+        const buffer = await response.arrayBuffer();
+        const full = decodePmx(buffer);
+        element.data = full.data;
+        element.frame_amount = full.frame_amount;
+        element.timing = full.timing;
+        element.name = full.name;
+        this.app.import(full);
+        return;
+      } catch (err) {
+        console.error(`Failed to load full gallery entry ${element.id}:`, err);
+        alert("Failed to load animation");
+        return;
+      }
+    }
     this.app.import(element);
   }
 

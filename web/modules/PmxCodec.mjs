@@ -85,7 +85,7 @@ export function encodePmx(preset, cols = 16, rows = 16) {
   return bytes;
 }
 
-export function decodePmx(input) {
+export function decodePmx(input, { allowPartial = false } = {}) {
   let bytes;
   if (input instanceof ArrayBuffer) {
     bytes = new Uint8Array(input);
@@ -122,8 +122,23 @@ export function decodePmx(input) {
     throw new Error(`Invalid PMX dimensions: ${cols}x${rows}`);
   }
 
-  const expectedSize = PMX_HEADER_SIZE + frameAmount * pixelCount * 3;
-  if (bytes.byteLength !== expectedSize) {
+  const frameBytes = pixelCount * 3;
+  const payloadBytes = bytes.byteLength - PMX_HEADER_SIZE;
+  const expectedSize = PMX_HEADER_SIZE + frameAmount * frameBytes;
+  let decodedFrameCount = frameAmount;
+
+  if (allowPartial) {
+    if (
+      bytes.byteLength < PMX_HEADER_SIZE + frameBytes ||
+      bytes.byteLength > expectedSize ||
+      payloadBytes % frameBytes !== 0
+    ) {
+      throw new Error(
+        `Invalid partial PMX length: got ${bytes.byteLength} bytes for max ${expectedSize}`,
+      );
+    }
+    decodedFrameCount = Math.min(frameAmount, payloadBytes / frameBytes);
+  } else if (bytes.byteLength !== expectedSize) {
     throw new Error(`Invalid PMX length: expected ${expectedSize} bytes, got ${bytes.byteLength}`);
   }
 
@@ -135,7 +150,7 @@ export function decodePmx(input) {
 
   const data = [];
   let offset = PMX_HEADER_SIZE;
-  for (let f = 0; f < frameAmount; f++) {
+  for (let f = 0; f < decodedFrameCount; f++) {
     const frame = new Array(pixelCount);
     for (let p = 0; p < pixelCount; p++) {
       const r = bytes[offset++];

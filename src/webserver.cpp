@@ -12,6 +12,7 @@ struct Request {
   String path;
   String query;
   size_t contentLength;
+  bool acceptsGzip;
 };
 
 static WiFiServer server(80);
@@ -25,7 +26,7 @@ static const __FlashStringHelper *httpStatusText(int code) {
   }
 }
 
-static void printHeader(WiFiClient &client, int code, const __FlashStringHelper *status, const String &type, long contentLength, const char *cacheControl) {
+static void printHeader(WiFiClient &client, int code, const __FlashStringHelper *status, const String &type, long contentLength, const char *cacheControl, const char *contentEncoding = nullptr) {
   client.print(F("HTTP/1.1 "));
   client.print(code);
   client.print(' ');
@@ -37,6 +38,11 @@ static void printHeader(WiFiClient &client, int code, const __FlashStringHelper 
   if (type.length() > 0) {
     client.print(F("Content-Type: "));
     client.println(type);
+  }
+  if (contentEncoding != nullptr) {
+    client.print(F("Content-Encoding: "));
+    client.println(contentEncoding);
+    client.println(F("Vary: Accept-Encoding"));
   }
   if (contentLength >= 0) {
     client.print(F("Content-Length: "));
@@ -470,21 +476,47 @@ static void serveFile(const Request &request, WiFiClient &client) {
   }
 
   const char *cacheControl = "no-cache";
-  if (filePath.startsWith("/gallery/")) {
+  bool isGallery = filePath.startsWith("/gallery/");
+  if (isGallery) {
     cacheControl = "no-store";
   } else if (isStaticAsset) {
-    cacheControl = "public, max-age=3600";
+    cacheControl = "public, max-age=86400";
   }
 
-  printHeader(client, 200, F("OK"), dataType, (long)dataFile.fileSize(), cacheControl);
+  size_t bytesToSend = (size_t)dataFile.fileSize();
+  const char *contentEncoding = nullptr;
+
+  if (isGallery && request.query.indexOf("thumb=1") >= 0) {
+    const size_t thumbBytes = PMX_HEADER_SIZE + PMX_FRAME_BYTES;
+    if (bytesToSend > thumbBytes) {
+      bytesToSend = thumbBytes;
+    }
+  } else if (!isGallery && request.acceptsGzip) {
+    String gzPath = filePath + ".gz";
+    if (sd.exists(gzPath.c_str())) {
+      dataFile.close();
+      if (dataFile.open(gzPath.c_str(), O_RDONLY)) {
+        bytesToSend = (size_t)dataFile.fileSize();
+        contentEncoding = "gzip";
+      } else if (!dataFile.open(filePath.c_str(), O_RDONLY)) {
+        sendError(404, client);
+        return;
+      }
+    }
+  }
+
+  printHeader(client, 200, F("OK"), dataType, (long)bytesToSend, cacheControl, contentEncoding);
 
   uint8_t buf[512];
-  while (dataFile.available() > 0 && client.connected()) {
-    int bytesRead = dataFile.read(buf, sizeof(buf));
+  size_t remaining = bytesToSend;
+  while (remaining > 0 && client.connected()) {
+    size_t chunk = (remaining > sizeof(buf)) ? sizeof(buf) : remaining;
+    int bytesRead = dataFile.read(buf, chunk);
     if (bytesRead <= 0) {
       break;
     }
     client.write(buf, (size_t)bytesRead);
+    remaining -= (size_t)bytesRead;
   }
 
   dataFile.close();
@@ -538,7 +570,7 @@ static void handleRequest(const Request &request, WiFiClient &client) {
   serveFile(request, client);
 }
 
-static int getContentLength(WiFiClient &client) {
+static void parseRequestHeaders(WiFiClient &client, Request &request) {
   int contentLength = 0;
   while (client.connected()) {
     String req = client.readStringUntil('\r');
@@ -559,14 +591,18 @@ static int getContentLength(WiFiClient &client) {
 
     if (headerName.equalsIgnoreCase("Content-Length")) {
       contentLength = headerValue.toInt();
+    } else if (headerName.equalsIgnoreCase("Accept-Encoding") &&
+               headerValue.indexOf("gzip") != -1) {
+      request.acceptsGzip = true;
     }
   }
-  return contentLength;
+  request.contentLength = (contentLength > 0) ? (size_t)contentLength : 0;
 }
 
 static Request parseRequest(WiFiClient &client) {
   Request request;
   request.contentLength = 0;
+  request.acceptsGzip = false;
 
   String req = client.readStringUntil('\r');
   client.readStringUntil('\n');
@@ -587,8 +623,7 @@ static Request parseRequest(WiFiClient &client) {
     url = url.substring(0, hasQuery);
   }
 
-  int rawLength = getContentLength(client);
-  request.contentLength = (rawLength > 0) ? (size_t)rawLength : 0;
+  parseRequestHeaders(client, request);
   request.path = url;
   request.query = query;
 

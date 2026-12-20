@@ -1,15 +1,12 @@
+import { estimateGifTiming } from "./GifDecoder.mjs";
 import {
-  isGif,
-  decodeGif,
-  rgbaToMatrixFrame,
-  estimateGifTiming,
-  sampleFrames,
-} from "./GifDecoder.mjs";
+  decodeImageBytesToFrames,
+  convertRgbaFramesToMatrix,
+} from "./MediaImport.mjs";
 
 const AWTRIX_ICONS_BASE = "https://awtrix.de/icons/";
 const AWTRIX_CATALOG_URL = `${AWTRIX_ICONS_BASE}index.json`;
 const MAX_VISIBLE_RESULTS = 40;
-const MAX_DECODE_DIM = 512;
 
 export function parseAwtrixSlug(input) {
   let raw = String(input || "").trim();
@@ -69,43 +66,6 @@ export function parseAwtrixCatalog(json) {
     });
   }
   return items;
-}
-
-function decodeStaticBlobToRgba(blob) {
-  return new Promise((resolve, reject) => {
-    const url = URL.createObjectURL(blob);
-    const img = new Image();
-    img.onload = () => {
-      try {
-        let width = img.naturalWidth || img.width;
-        let height = img.naturalHeight || img.height;
-        if (width <= 0 || height <= 0) {
-          throw new Error("Invalid image dimensions");
-        }
-        if (width > MAX_DECODE_DIM || height > MAX_DECODE_DIM) {
-          const scale = Math.min(MAX_DECODE_DIM / width, MAX_DECODE_DIM / height);
-          width = Math.max(1, Math.round(width * scale));
-          height = Math.max(1, Math.round(height * scale));
-        }
-        const offCanvas = document.createElement("canvas");
-        offCanvas.width = width;
-        offCanvas.height = height;
-        const offCtx = offCanvas.getContext("2d");
-        offCtx.drawImage(img, 0, 0, width, height);
-        const rgba = offCtx.getImageData(0, 0, width, height).data;
-        resolve({ rgba, width, height });
-      } catch (err) {
-        reject(err);
-      } finally {
-        URL.revokeObjectURL(url);
-      }
-    };
-    img.onerror = () => {
-      URL.revokeObjectURL(url);
-      reject(new Error("Failed to decode image"));
-    };
-    img.src = url;
-  });
 }
 
 export class AwtrixImporter {
@@ -457,24 +417,9 @@ export class AwtrixImporter {
 
       const buffer = await response.arrayBuffer();
       const bytes = new Uint8Array(buffer);
-      let decodedFrames;
-      let delayEntries = [];
-
-      if (isGif(bytes)) {
-        const decoded = decodeGif(bytes);
-        decodedFrames = decoded.frames.map((frame) => ({
-          rgba: frame.rgba,
-          width: frame.width,
-          height: frame.height,
-          delayMs: frame.delayMs,
-        }));
-        delayEntries = decoded.frames.map((frame) => ({ delayMs: frame.delayMs }));
-      } else {
-        const contentType = response.headers.get("Content-Type") || "image/jpeg";
-        const blob = new Blob([bytes], { type: contentType });
-        const imgFrame = await decodeStaticBlobToRgba(blob);
-        decodedFrames = [{ ...imgFrame, delayMs: 0 }];
-      }
+      const contentType = response.headers.get("Content-Type") || "image/jpeg";
+      const decoded = await decodeImageBytesToFrames(bytes, contentType);
+      const decodedFrames = decoded.frames;
 
       if (decodedFrames.length === 0) {
         this.setStatus(`No frames found in "${safeLabel}".`);
@@ -482,8 +427,7 @@ export class AwtrixImporter {
       }
 
       const first = decodedFrames[0];
-      const hasGifTiming = delayEntries.length > 0;
-      const previewTiming = hasGifTiming ? estimateGifTiming(delayEntries) : 100;
+      const previewTiming = decoded.hasGifTiming ? estimateGifTiming(decodedFrames) : 100;
       const opts = this.app.getImportOptions
         ? this.app.getImportOptions()
         : { fit: "contain", sampling: "auto" };
@@ -512,31 +456,26 @@ export class AwtrixImporter {
         }
       }
 
-      const cols = this.app.settings.column_count;
-      const rows = this.app.settings.row_count;
-      const rawFrames = decodedFrames.map((frame) =>
-        rgbaToMatrixFrame(frame.rgba, frame.width, frame.height, cols, rows, {
-          fit,
-          sampling,
-          crop:
-            crop && frame.width === first.width && frame.height === first.height
-              ? crop
-              : null,
-        }),
-      );
-      const sampled = sampleFrames(rawFrames, 255);
-      const timing = Math.min(20000, Math.max(10, Math.round(previewTiming * sampled.scale)));
+      const converted = convertRgbaFramesToMatrix(decodedFrames, {
+        cols: this.app.settings.column_count,
+        rows: this.app.settings.row_count,
+        fit,
+        sampling,
+        crop,
+        hasGifTiming: decoded.hasGifTiming,
+        fallbackTiming: 100,
+      });
 
       const result = await this.app.importDecodedAnimation({
         name: safeLabel,
-        timing,
-        frames: sampled.frames,
+        timing: converted.timing,
+        frames: converted.frames,
         mode: "replace",
       });
 
       const sampledNote =
-        rawFrames.length > sampled.frames.length
-          ? ` (sampled from ${rawFrames.length})`
+        converted.originalCount > converted.frames.length
+          ? ` (sampled from ${converted.originalCount})`
           : "";
       const cropNote = crop ? `, cropped ${crop.width}×${crop.height}` : "";
       this.setStatus(

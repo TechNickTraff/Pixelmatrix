@@ -1,10 +1,7 @@
 import {
-  isGif,
-  decodeGif,
-  rgbaToMatrixFrame,
-  estimateGifTiming,
-  sampleFrames,
-} from "./GifDecoder.mjs";
+  decodeImageBytesToFrames,
+  convertRgbaFramesToMatrix,
+} from "./MediaImport.mjs";
 
 const LAMETRIC_CATALOG_URL =
   "https://developer.lametric.com/api/v2/icons?page=1&page_size=2000&fields=id,title,type,url";
@@ -18,56 +15,6 @@ function parseDirectId(query) {
   }
   const id = Number(match[1]);
   return Number.isInteger(id) && id > 0 ? id : null;
-}
-
-function componentToHex(value) {
-  return value.toString(16).padStart(2, "0");
-}
-
-function decodeStaticImageToFrame(bytes, contentType, cols, rows) {
-  return new Promise((resolve, reject) => {
-    const blob = new Blob([bytes], { type: contentType || "image/png" });
-    const url = URL.createObjectURL(blob);
-    const img = new Image();
-
-    img.onload = () => {
-      try {
-        const offCanvas = document.createElement("canvas");
-        offCanvas.width = cols;
-        offCanvas.height = rows;
-        const offCtx = offCanvas.getContext("2d");
-        offCtx.imageSmoothingEnabled = img.width > cols || img.height > rows;
-        offCtx.fillStyle = "#000000";
-        offCtx.fillRect(0, 0, cols, rows);
-
-        const scale = Math.min(cols / img.width, rows / img.height);
-        const drawWidth = img.width * scale;
-        const drawHeight = img.height * scale;
-        const offsetX = (cols - drawWidth) / 2;
-        const offsetY = (rows - drawHeight) / 2;
-        offCtx.drawImage(img, 0, 0, img.width, img.height, offsetX, offsetY, drawWidth, drawHeight);
-
-        const pixels = offCtx.getImageData(0, 0, cols, rows).data;
-        const frame = new Array(cols * rows);
-        for (let i = 0; i < cols * rows; i++) {
-          const p = i * 4;
-          frame[i] = `#${componentToHex(pixels[p])}${componentToHex(pixels[p + 1])}${componentToHex(pixels[p + 2])}`;
-        }
-        resolve(frame);
-      } catch (err) {
-        reject(err);
-      } finally {
-        URL.revokeObjectURL(url);
-      }
-    };
-
-    img.onerror = () => {
-      URL.revokeObjectURL(url);
-      reject(new Error("Failed to decode image"));
-    };
-
-    img.src = url;
-  });
 }
 
 export class LaMetricImporter {
@@ -260,28 +207,25 @@ export class LaMetricImporter {
   async importResponse(response, name) {
     const buffer = await response.arrayBuffer();
     const bytes = new Uint8Array(buffer);
-    const cols = this.app.settings.column_count;
-    const rows = this.app.settings.row_count;
+    const contentType = response.headers.get("Content-Type") || "image/png";
+    const decoded = await decodeImageBytesToFrames(bytes, contentType);
+    const converted = convertRgbaFramesToMatrix(decoded.frames, {
+      cols: this.app.settings.column_count,
+      rows: this.app.settings.row_count,
+      hasGifTiming: decoded.hasGifTiming,
+      fallbackTiming: 100,
+    });
+    const result = await this.app.importDecodedAnimation({
+      name,
+      timing: converted.timing,
+      frames: converted.frames,
+      mode: "replace",
+    });
 
-    if (isGif(bytes)) {
-      const decoded = decodeGif(bytes);
-      const sampled = sampleFrames(decoded.frames, 255);
-      const frames = sampled.frames.map((frame) =>
-        rgbaToMatrixFrame(frame.rgba, frame.width, frame.height, cols, rows),
-      );
-      const timing = Math.min(
-        20000,
-        Math.max(10, Math.round(estimateGifTiming(decoded.frames) * sampled.scale)),
-      );
-      const result = await this.app.importDecodedAnimation({
-        name,
-        timing,
-        frames,
-        mode: "replace",
-      });
+    if (decoded.hasGifTiming) {
       const sampledNote =
-        decoded.frames.length > sampled.frames.length
-          ? ` (sampled from ${decoded.frames.length})`
+        converted.originalCount > converted.frames.length
+          ? ` (sampled from ${converted.originalCount})`
           : "";
       this.setStatus(
         `Loaded "${name}" (${result.imported} frame(s)${sampledNote}, ${result.timing} ms) into editor.`,
@@ -289,9 +233,6 @@ export class LaMetricImporter {
       return;
     }
 
-    const contentType = response.headers.get("Content-Type") || "image/png";
-    const frame = await decodeStaticImageToFrame(bytes, contentType, cols, rows);
-    await this.app.importDecodedAnimation({ name, timing: 100, frames: [frame], mode: "replace" });
     this.setStatus(`Loaded "${name}" into editor.`);
   }
 }
