@@ -5,7 +5,7 @@ Code, PCB and 3D Printing files for the TechNickTräff Pixelmatrix.
 - `Pixelmatrix.ino` & `src/` — Arduino firmware (`config.h`, `pmx.h/.cpp`, `storage.h/.cpp`, `display.h/.cpp`, `webserver.h/.cpp`)
 - `web/` — Web editor source (HTML, CSS, ES modules, unit tests)
 - `sd/` — Ready-to-copy SD card contents (`index.htm`, `style.css`, minified `main.mjs`, pre-compressed `.gz` assets, `gallery/` in `PMX1` format)
-- `tools/` — Helper scripts (`build_web.mjs`, `check_gallery.py`, `png2pmx.py`, `json2pmx.py`, `generate_examples.py`) and sample frames (`tools/examples/`)
+- `tools/` — Helper scripts (`build_web.mjs`, `check_gallery.py`, `png2pmx.py`, `json2pmx.py`, `generate_examples.py`, `ha_cover_push.py`) and sample frames (`tools/examples/`)
 - `resources/` — KiCad PCB, Gerber, Fusion 360, and 3D print files
 
 ## TODOs
@@ -31,10 +31,12 @@ The Pixelmatrix exposes a lightweight HTTP API on port `80` (plain HTTP, no auth
 
 | Method(s) | Path | Description | Response |
 | --- | --- | --- | --- |
-| `GET` / `POST` | `/play/<id>` | Immediately switches playback to gallery animation `<id>` (positive integer). | `200 OK` JSON: `{"activeId":<id>,"brightness":<0-255>}` (`400` invalid ID, `404` not found) |
-| `GET` / `POST` | `/brightness/<0-255>` | Sets LED brightness (`0` turns the matrix off and pauses SD reads; `255` is full brightness). | `200 OK` JSON: `{"activeId":<id>,"brightness":<0-255>}` |
-| `GET` / `POST` | `/brightness?value=<0-255>` | Same as `/brightness/<0-255>`, using a query parameter. | `200 OK` JSON: `{"activeId":<id>,"brightness":<0-255>}` |
-| `GET` | `/status` | Returns current active animation ID (`0` if none) and brightness. | `200 OK` JSON: `{"activeId":<id>,"brightness":<0-255>}` |
+| `GET` / `POST` | `/play/<id>` | Immediately switches playback to gallery animation `<id>` (positive integer). Exits live mode if active. | `200 OK` JSON: `{"activeId":<id>,"brightness":<0-255>,"live":false}` (`400` invalid ID, `404` not found) |
+| `GET` / `POST` | `/brightness/<0-255>` | Sets LED brightness (`0` turns the matrix off and pauses SD reads; `255` is full brightness). | `200 OK` JSON: `{"activeId":<id>,"brightness":<0-255>,"live":<bool>}` |
+| `GET` / `POST` | `/brightness?value=<0-255>` | Same as `/brightness/<0-255>`, using a query parameter. | `200 OK` JSON: `{"activeId":<id>,"brightness":<0-255>,"live":<bool>}` |
+| `POST` | `/live` | Displays a transient RAM-only 16×16 frame (body: exactly `768` raw RGB bytes, row-major) without touching the SD card. Optional `?ttl=<seconds>` (max `86400`) falls back automatically to the gallery animation. | `200 OK` JSON: `{"activeId":<id>,"brightness":<0-255>,"live":true}` (`400` invalid size/TTL) |
+| `GET` / `POST` / `DELETE` | `/live/stop` (or `DELETE /live`) | Exits live mode and resumes the previously active gallery animation. | `200 OK` JSON: `{"activeId":<id>,"brightness":<0-255>,"live":false}` |
+| `GET` | `/status` | Returns current active animation ID (`0` if none), brightness, and whether live mode is active. | `200 OK` JSON: `{"activeId":<id>,"brightness":<0-255>,"live":<bool>}` |
 | `GET` | `/list` | Lists all numeric gallery IDs stored in `/gallery/`. | `200 OK` JSON: `{"files":["1","2",...]}` |
 | `GET` | `/gallery/<id>` | Downloads the raw `PMX1` binary file for `<id>`. Append `?thumb=1` to receive only the 48-byte header + frame 0 (`816` bytes) for fast previews. | `200 OK` `application/octet-stream` |
 | `POST` | `/save` | Streams a raw `PMX1` binary file (`48` B to `195,888` B) to `/gallery/<id>` (ID is read from the `PMX1` header). | `200 OK` (`400` invalid payload, `500` SD write error) |
@@ -63,6 +65,10 @@ curl -o herz.pmx http://192.168.1.41/gallery/4
 curl -X POST --data-binary @herz.pmx \
   -H "Content-Type: application/octet-stream" \
   http://192.168.1.41/save
+
+# Push a live album cover (768 raw RGB bytes, RAM-only) and later resume gallery
+python3 tools/ha_cover_push.py --matrix http://192.168.1.41 --picture cover.jpg
+curl -X POST http://192.168.1.41/live/stop
 ```
 
 ### Home Assistant Example
@@ -75,7 +81,12 @@ rest_command:
   pixelmatrix_brightness:
     url: "http://192.168.1.41/brightness/{{ value }}"
     method: post
+  pixelmatrix_live_stop:
+    url: "http://192.168.1.41/live/stop"
+    method: post
 ```
+
+For displaying live **Music Assistant** album covers while music is playing (tailored to Home Assistant Green / HAOS), see the [GitHub Wiki](https://github.com/TechNickTraff/Pixelmatrix/wiki/Home-Assistant-Music-Assistant).
 
 ## Build Web
 As the Arduino is quite slow it is beneficial to minify the JavaScript.
