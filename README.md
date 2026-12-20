@@ -6,7 +6,6 @@ Code, PCB and 3D Printing files for the TechNickTräff Pixelmatrix.
 - `web/` — Web editor source (HTML, CSS, ES modules, unit tests)
 - `sd/` — Ready-to-copy SD card contents (`index.htm`, `style.css`, minified `main.mjs`, pre-compressed `.gz` assets, `gallery/` in `PMX1` format)
 - `tools/` — Helper scripts (`build_web.mjs`, `check_gallery.py`, `png2pmx.py`, `json2pmx.py`, `generate_examples.py`, `ha_cover_push.py`) and sample frames (`tools/examples/`)
-- `docs/` — Integration guides (e.g. [Home Assistant + Music Assistant cover display](docs/home-assistant-music-assistant.md))
 - `resources/` — KiCad PCB, Gerber, Fusion 360, and 3D print files
 
 ## TODOs
@@ -87,7 +86,7 @@ rest_command:
     method: post
 ```
 
-For displaying live **Music Assistant** album covers while music is playing (tailored to Home Assistant Green / HAOS), see [docs/home-assistant-music-assistant.md](docs/home-assistant-music-assistant.md).
+For displaying live **Music Assistant** album covers while music is playing (tailored to Home Assistant Green / HAOS), see the [GitHub Wiki](https://github.com/TechNickTraff/Pixelmatrix/wiki/Home-Assistant-Music-Assistant).
 
 ## Build Web
 As the Arduino is quite slow it is beneficial to minify the JavaScript.
